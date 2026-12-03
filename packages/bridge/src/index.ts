@@ -22,5 +22,5 @@ export {
   ResponsesStreamError,
 } from './gateway/responses-adapter';
 export { createLogger, redactSensitiveText } from './logger';
-export { PairingCoordinator, type PairingPromptHandler } from './pairing/session';
+export { PairingCodeManager, type PairingCodeChangeHandler } from './pairing/session';
 export { CredentialStore, defaultDataDir, generateJwkThumbprintHostId, toAccountSummary } from './store/credentials';

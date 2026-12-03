@@ -135,12 +135,6 @@ export class CredentialStore {
     });
   }
 
-  async readPairingKey(): Promise<string> {
-    const state = parseState(await readFile(this.filePath, 'utf8'));
-    if (!state.pairingKey) throw new Error('请先启动本地助手，再查看配对密钥。');
-    return state.pairingKey;
-  }
-
   async getHostId(): Promise<string> {
     return this.runSerialized(async () => {
       const state = await this.loadOrCreate();

@@ -1,6 +1,8 @@
+import { BridgePairingForm } from './BridgePairingForm';
+import { ChatGPTAccountList } from './ChatGPTAccountList';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BRIDGE_DEFAULTS, type BridgePairingRequestData, type ChatGPTAccountSummary } from '@sparktrans/shared';
+import { BRIDGE_DEFAULTS, type ChatGPTAccountSummary, type ChatGPTStatusData } from '@sparktrans/shared';
 import { Badge } from '@/src/components/ui/badge';
 import { Button } from '@/src/components/ui/button';
 import { Card } from '@/src/components/ui/card';
@@ -11,11 +13,10 @@ import {
   BridgePairingRequired,
   activateChatGPTAccount,
   deleteChatGPTAccount,
+  exchangeBridgePairingCode,
   getBridgeHealth,
   getChatGPTStatus,
   listChatGPTModels,
-  pollBridgePairing,
-  requestBridgePairing,
   signOutChatGPTAccount,
   startChatGPTAuth,
 } from '@/src/services/bridge';
@@ -23,18 +24,55 @@ import type { Profile } from '@/src/services/config';
 import { LIMITS } from '@/src/shared/constants';
 import { isLocalBridgeUrl, normalizeBaseUrl } from '@/src/shared/urls';
 
-const BRIDGE_PROFILE_ID = 'chatgpt-bridge-active';
 const DEFAULT_CHATGPT_CONTEXT_LENGTH = 128_000;
 const AUTH_POLL_INTERVAL_MS = 1500;
 const AUTH_POLL_TIMEOUT_MS = 180_000;
+
+async function tryActivateBridgeProfile(options: {
+  bridgeUrl: string;
+  pairingKey: string;
+  status: ChatGPTStatusData;
+  existing: Profile | undefined;
+  activeProfile: Profile | undefined;
+  onActivate: (id: string) => Promise<boolean>;
+  onSaveProfile: (profile: Profile) => Promise<boolean>;
+}): Promise<boolean> {
+  const { bridgeUrl, pairingKey, status, existing, activeProfile, onActivate, onSaveProfile } = options;
+  const nextBaseUrl = `${normalizeBaseUrl(bridgeUrl)}/v1`;
+  const readyAccount = status.accounts.find((item) => item.active && item.signedIn && item.planUsageEnabled);
+  if (!readyAccount) return false;
+
+  const modelResult = await listChatGPTModels(bridgeUrl, readyAccount.clientId, pairingKey);
+  if (existing && modelResult.models.some((model) => model.slug === existing.model)) {
+    return activeProfile?.id === existing.id || onActivate(existing.id);
+  }
+
+  const firstModel = modelResult.models[0];
+  if (!firstModel) return false;
+
+  return onSaveProfile({
+    id: existing?.id ?? `chatgpt-bridge:${nextBaseUrl}`,
+    name: 'ChatGPT 套餐',
+    provider: BRIDGE_DEFAULTS.providerId,
+    baseUrl: nextBaseUrl,
+    apiKey: '',
+    model: firstModel.slug,
+    contextLength: firstModel.contextLength ?? DEFAULT_CHATGPT_CONTEXT_LENGTH,
+    temperature: null,
+    maxConcurrency: LIMITS.defaultMaxConcurrency,
+    requestTimeout: LIMITS.defaultRequestTimeout,
+  });
+}
 
 interface ChatGPTBridgeCardProps {
   bridgeUrl: string;
   pairingKey: string;
   onSavePairing: (url: string, key: string) => Promise<boolean>;
   chatgptWelcomeSeen: boolean;
+  profiles: Profile[];
   activeProfile: Profile | undefined;
   saving: boolean;
+  onActivate: (id: string) => Promise<boolean>;
   onUpdateBridgeUrl: (url: string) => Promise<boolean>;
   onDismissWelcome: () => Promise<boolean>;
   onSaveProfile: (profile: Profile) => Promise<boolean>;
@@ -46,23 +84,25 @@ export function ChatGPTBridgeCard({
   pairingKey,
   onSavePairing,
   chatgptWelcomeSeen,
+  profiles,
   activeProfile,
   saving,
+  onActivate,
   onUpdateBridgeUrl,
   onDismissWelcome,
   onSaveProfile,
   onNotify,
 }: ChatGPTBridgeCardProps) {
+  const nextBaseUrl = `${normalizeBaseUrl(bridgeUrl)}/v1`;
+  const bridgeProfile = profiles.find((p) => p.provider === BRIDGE_DEFAULTS.providerId && p.baseUrl === nextBaseUrl);
   const queryClient = useQueryClient();
   const [pairingDraft, setPairingDraft] = useState('');
-  const [pendingPairing, setPendingPairing] = useState<BridgePairingRequestData | null>(null);
   const [authPending, setAuthPending] = useState(false);
   const [editedUrl, setEditedUrl] = useState<string | null>(null);
   const [selectedSlugOverride, setSelectedSlugOverride] = useState<string | null>(null);
   const [contextLengthOverride, setContextLengthOverride] = useState<number | null>(null);
   const authStartSavedAtRef = useRef<string | undefined>(undefined);
   const authTimeoutRef = useRef<number | null>(null);
-  const handledPairingIdRef = useRef<string | null>(null);
 
   const clearAuthTimeout = () => {
     if (authTimeoutRef.current !== null) {
@@ -110,13 +150,47 @@ export function ChatGPTBridgeCard({
       setSelectedSlugOverride(null);
       setContextLengthOverride(null);
       void queryClient.invalidateQueries({ queryKey: ['bridge', 'models', bridgeUrl] });
-      onNotify(
-        nextActive.planUsageEnabled
-          ? `ChatGPT 登录成功：${nextActive.email || nextActive.label}`
-          : '已完成登录，但未勾选套餐使用权限，请点击“重新授权”。',
-      );
+      if (!nextActive.planUsageEnabled) {
+        onNotify('已完成登录，但未勾选套餐使用权限，请点击“重新授权”。');
+        return;
+      }
+      const label = nextActive.email || nextActive.label;
+      if (!bridgeProfile || activeProfile?.id !== bridgeProfile.id) {
+        void tryActivateBridgeProfile({
+          bridgeUrl,
+          pairingKey,
+          status,
+          existing: bridgeProfile,
+          activeProfile,
+          onActivate,
+          onSaveProfile,
+        })
+          .then((switched) => {
+            onNotify(
+              switched
+                ? `ChatGPT 登录成功（${label}），已自动切换默认翻译模型为 ChatGPT 套餐。`
+                : `ChatGPT 登录成功：${label}`,
+            );
+          })
+          .catch(() => {
+            onNotify(`ChatGPT 登录成功：${label}`);
+          });
+      } else {
+        onNotify(`ChatGPT 登录成功：${label}`);
+      }
     });
-  }, [authPending, bridgeUrl, onNotify, queryClient, status]);
+  }, [
+    activeProfile,
+    authPending,
+    bridgeUrl,
+    onActivate,
+    onNotify,
+    onSaveProfile,
+    pairingKey,
+    bridgeProfile,
+    queryClient,
+    status,
+  ]);
 
   const startAuthMutation = useMutation({
     mutationFn: (options: { clientId?: string; forceConsent?: boolean }) =>
@@ -140,78 +214,26 @@ export function ChatGPTBridgeCard({
 
   const pairMutation = useMutation({
     mutationFn: async () => {
-      const key = pairingDraft.trim();
-      const pairedStatus = await getChatGPTStatus(bridgeUrl, key);
+      const code = pairingDraft.trim();
+      const { pairingKey: key } = await exchangeBridgePairingCode(bridgeUrl, code);
       if (!(await onSavePairing(bridgeUrl, key))) return;
       setPairingDraft('');
-      setPendingPairing(null);
+      const pairedStatus = await getChatGPTStatus(bridgeUrl, key);
       queryClient.setQueryData(['bridge', 'status', bridgeUrl], pairedStatus);
       await queryClient.invalidateQueries({ queryKey: ['bridge', 'models', bridgeUrl] });
-      onNotify('本地助手已配对。');
+      const switched = await tryActivateBridgeProfile({
+        bridgeUrl,
+        pairingKey: key,
+        status: pairedStatus,
+        existing: bridgeProfile,
+        activeProfile,
+        onActivate,
+        onSaveProfile,
+      }).catch(() => false);
+      onNotify(switched ? '本地助手已连接，已自动切换默认翻译模型为 ChatGPT 套餐。' : '本地助手已连接。');
     },
     onError: (error) => onNotify(error instanceof Error ? error.message : '配对失败。'),
   });
-
-  const requestPairingMutation = useMutation({
-    mutationFn: () => requestBridgePairing(bridgeUrl),
-    onSuccess: (data) => {
-      handledPairingIdRef.current = null;
-      setPendingPairing(data);
-      onNotify(`请在运行助手的终端核对配对码 ${data.code} 后按回车确认。`);
-    },
-    onError: (error) => {
-      onNotify(error instanceof Error ? error.message : '发起配对失败。');
-    },
-  });
-
-  const pairingPollQuery = useQuery({
-    queryKey: ['bridge', 'pairing-poll', bridgeUrl, pendingPairing?.requestId],
-    queryFn: () => pollBridgePairing(bridgeUrl, pendingPairing!.requestId),
-    enabled: Boolean(online && pendingPairing),
-    refetchInterval: 1000,
-  });
-
-  useEffect(() => {
-    if (!pendingPairing) return;
-    if (pairingPollQuery.isError) {
-      if (handledPairingIdRef.current === pendingPairing.requestId) return;
-      handledPairingIdRef.current = pendingPairing.requestId;
-      queueMicrotask(() => {
-        setPendingPairing(null);
-        onNotify(pairingPollQuery.error instanceof Error ? pairingPollQuery.error.message : '配对请求已失效，请重试。');
-      });
-      return;
-    }
-
-    const result = pairingPollQuery.data;
-    if (!result || result.status === 'pending') return;
-    if (handledPairingIdRef.current === pendingPairing.requestId) return;
-    handledPairingIdRef.current = pendingPairing.requestId;
-
-    queueMicrotask(() => {
-      void (async () => {
-        setPendingPairing(null);
-        if (result.status === 'approved' && result.pairingKey) {
-          if (!(await onSavePairing(bridgeUrl, result.pairingKey))) return;
-          await queryClient.invalidateQueries({ queryKey: ['bridge'] });
-          onNotify('本地助手已配对。');
-        } else if (result.status === 'rejected') {
-          onNotify('终端已拒绝配对请求。');
-        } else {
-          onNotify('配对请求已超时，请重试。');
-        }
-      })();
-    });
-  }, [
-    bridgeUrl,
-    onNotify,
-    onSavePairing,
-    pairingPollQuery.data,
-    pairingPollQuery.error,
-    pairingPollQuery.isError,
-    pendingPairing,
-    queryClient,
-  ]);
 
   const activateMutation = useMutation({
     mutationFn: (clientId: string) => activateChatGPTAccount(bridgeUrl, clientId, pairingKey),
@@ -271,6 +293,10 @@ export function ChatGPTBridgeCard({
   const contextLength = contextLengthOverride ?? selectedModelItem?.contextLength ?? DEFAULT_CHATGPT_CONTEXT_LENGTH;
 
   const draftUrl = editedUrl ?? bridgeUrl;
+  const needsPairing =
+    online &&
+    Boolean(healthQuery.data?.pairingRequired) &&
+    (!pairingKey || statusQuery.error instanceof BridgePairingRequired);
   const isUsingChatGPTPlan = activeProfile?.provider === BRIDGE_DEFAULTS.providerId;
   const showWelcomeBanner =
     online && Boolean(activeAccount?.signedIn && activeAccount?.planUsageEnabled) && !chatgptWelcomeSeen;
@@ -287,10 +313,10 @@ export function ChatGPTBridgeCard({
       return;
     }
     const saved = await onSaveProfile({
-      id: BRIDGE_PROFILE_ID,
+      id: bridgeProfile?.id ?? `chatgpt-bridge:${nextBaseUrl}`,
       name: 'ChatGPT 套餐',
       provider: BRIDGE_DEFAULTS.providerId,
-      baseUrl: `${normalizeBaseUrl(bridgeUrl)}/v1`,
+      baseUrl: nextBaseUrl,
       apiKey: '',
       model: slug,
       contextLength,
@@ -332,9 +358,11 @@ export function ChatGPTBridgeCard({
             <SparkIcon className="h-3.5 w-3.5" />
           </div>
           <span className="text-sm font-semibold text-[var(--text)]">使用 ChatGPT 套餐（可选本地助手）</span>
-          <Badge variant={online ? 'success' : 'neutral'}>
-            <StatusDot color={online ? 'green' : 'gray'} />
-            <span className="ml-1">{checking ? '检测中…' : online ? '本地助手已连接' : '未启动（可选）'}</span>
+          <Badge variant={online && !needsPairing ? 'success' : needsPairing ? 'warning' : 'neutral'}>
+            <StatusDot color={online && !needsPairing ? 'green' : needsPairing ? 'amber' : 'gray'} />
+            <span className="ml-1">
+              {checking ? '检测中…' : !online ? '未启动（可选）' : needsPairing ? '待配对' : '本地助手已连接'}
+            </span>
           </Badge>
         </div>
         <Button
@@ -363,95 +391,13 @@ export function ChatGPTBridgeCard({
         </div>
       ) : !healthQuery.data?.pairingRequired ? (
         <p className="text-xs">请升级本地助手以启用安全配对。</p>
-      ) : !pairingKey || statusQuery.error instanceof BridgePairingRequired ? (
-        <div className="flex flex-col gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 p-3.5 text-xs">
-          {healthQuery.data.interactivePairing !== false ? (
-            <>
-              {pendingPairing ? (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-[var(--text)]">等待终端确认配对</span>
-                      <Badge variant="info">
-                        <span className="font-mono text-sm tracking-wider">{pendingPairing.code}</span>
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      请切到运行助手的终端窗口，核对配对码后直接按回车键即可完成连接。
-                    </p>
-                  </div>
-                  <Button size="xs" variant="ghost" onClick={() => setPendingPairing(null)}>
-                    取消
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="min-w-0 flex-1 leading-relaxed text-[var(--text-muted)]">
-                    为防止其他浏览器扩展访问你的账号与额度，首次连接需在本机助手终端确认一次配对（无需复制粘贴密钥）。
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={requestPairingMutation.isPending}
-                    onClick={() => requestPairingMutation.mutate()}
-                  >
-                    <ShieldIcon className="h-3.5 w-3.5" />
-                    {requestPairingMutation.isPending ? '正在发起…' : '一键配对本地助手'}
-                  </Button>
-                </div>
-              )}
-
-              <details className="text-[11px] text-[var(--text-muted)]">
-                <summary className="cursor-pointer select-none">或手动输入配对密钥（后台/无终端模式）</summary>
-                <div className="mt-2.5 flex flex-wrap items-end gap-2">
-                  <label className="grid min-w-[220px] flex-1 gap-1.5 text-xs text-[var(--text)]">
-                    <span>
-                      执行 <code className="font-mono">npx sparktrans-bridge --pairing-key</code> 获取密钥
-                    </span>
-                    <Input
-                      type="password"
-                      aria-label="本地助手配对密钥"
-                      value={pairingDraft}
-                      onChange={(event) => setPairingDraft(event.target.value)}
-                    />
-                  </label>
-                  <Button
-                    size="sm"
-                    disabled={!pairingDraft.trim() || pairMutation.isPending}
-                    onClick={() => pairMutation.mutate()}
-                  >
-                    配对本地助手
-                  </Button>
-                </div>
-              </details>
-            </>
-          ) : (
-            <div className="grid gap-2">
-              <label className="grid gap-1.5 text-[var(--text)]">
-                <span>
-                  当前助手处于非交互模式，请执行 <code className="font-mono">npx sparktrans-bridge --pairing-key</code>{' '}
-                  并将密钥粘贴到此处：
-                </span>
-                <Input
-                  type="password"
-                  aria-label="本地助手配对密钥"
-                  value={pairingDraft}
-                  onChange={(event) => setPairingDraft(event.target.value)}
-                />
-              </label>
-              <div>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={!pairingDraft.trim() || pairMutation.isPending}
-                  onClick={() => pairMutation.mutate()}
-                >
-                  配对本地助手
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
+      ) : needsPairing ? (
+        <BridgePairingForm
+          value={pairingDraft}
+          onChange={setPairingDraft}
+          pending={pairMutation.isPending}
+          onPair={() => pairMutation.mutate()}
+        />
       ) : statusQuery.isError ? (
         <p className="text-xs">{statusQuery.error.message}</p>
       ) : (
@@ -500,85 +446,15 @@ export function ChatGPTBridgeCard({
             </Button>
           </div>
 
-          {status && status.accounts.length > 0 && (
-            <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
-              {status.accounts.map((account) => (
-                <div
-                  key={account.clientId}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
-                >
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <StatusDot color={account.signedIn && account.planUsageEnabled ? 'green' : 'amber'} />
-                    <span className="truncate font-medium text-[var(--text)]">{account.email || account.label}</span>
-                    {account.active && <Badge variant="success">当前账号</Badge>}
-                    {!account.signedIn ? (
-                      <Badge>已退出</Badge>
-                    ) : account.planUsageEnabled ? (
-                      <Badge variant="success">套餐可用</Badge>
-                    ) : (
-                      <Badge variant="danger">未授权套餐额度</Badge>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {!account.active && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={mutatingClient}
-                        onClick={() => activateMutation.mutate(account.clientId)}
-                      >
-                        切换
-                      </Button>
-                    )}
-                    {(!account.signedIn || !account.planUsageEnabled) && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={mutatingClient || authPending}
-                        onClick={() =>
-                          startAuthMutation.mutate({
-                            clientId: account.clientId,
-                            forceConsent: !account.planUsageEnabled,
-                          })
-                        }
-                      >
-                        重新授权
-                      </Button>
-                    )}
-                    {account.signedIn && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={mutatingClient}
-                        onClick={() => {
-                          if (
-                            confirm(`确定退出 ChatGPT 账号“${account.email || account.label}”？将吊销本机刷新令牌。`)
-                          ) {
-                            signOutMutation.mutate(account);
-                          }
-                        }}
-                      >
-                        退出登录
-                      </Button>
-                    )}
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={mutatingClient}
-                      className="hover:text-rose-600"
-                      onClick={() => {
-                        if (confirm(`确定删除已保存的账号“${account.email || account.label}”？`)) {
-                          deleteMutation.mutate(account);
-                        }
-                      }}
-                    >
-                      删除
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <ChatGPTAccountList
+            accounts={status?.accounts ?? []}
+            busy={mutatingClient}
+            authPending={authPending}
+            onActivate={(id) => activateMutation.mutate(id)}
+            onAuthorize={(options) => startAuthMutation.mutate(options)}
+            onSignOut={(account) => signOutMutation.mutate(account)}
+            onDelete={(account) => deleteMutation.mutate(account)}
+          />
 
           {activeAccount?.signedIn && activeAccount.planUsageEnabled && (
             <div className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/50 p-3.5 sm:grid-cols-[1fr_140px_auto] sm:items-end">

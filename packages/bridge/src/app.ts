@@ -3,6 +3,7 @@ import { Hono, type Context, type Next } from 'hono';
 import { validator } from 'hono/validator';
 import {
   BRIDGE_DEFAULTS,
+  bridgePairingExchangeInputSchema,
   chatgptStartAuthInputSchema,
   type BridgeHealthData,
   type ChatGPTStatusData,
@@ -15,7 +16,7 @@ import { normalizeHttpErrorStatus } from './gateway/http-status';
 import { renderCallbackPage } from './auth/callback-page';
 import { createLogger, type Logger } from './logger';
 import { buildOpenApiDocument, renderSwaggerHtml } from './openapi';
-import { PairingCoordinator, type PairingPromptHandler } from './pairing/session';
+import { PairingCodeManager, type PairingCodeChangeHandler } from './pairing/session';
 import { CredentialStore, toAccountSummary } from './store/credentials';
 
 export const BRIDGE_VERSION = '0.1.0';
@@ -49,8 +50,8 @@ export interface BridgeAppDependencies {
   logger?: Logger;
   fetchImpl?: typeof fetch;
   idTokenVerifier?: IdTokenVerifier;
-  onPairingPrompt?: PairingPromptHandler;
-  pairingTtlMs?: number;
+  onPairingCodeChanged?: PairingCodeChangeHandler;
+  pairingMaxAttempts?: number;
 }
 
 export function createBridgeApp(deps: BridgeAppDependencies = {}) {
@@ -69,10 +70,10 @@ export function createBridgeApp(deps: BridgeAppDependencies = {}) {
       fetchImpl,
       idTokenVerifier: deps.idTokenVerifier,
     });
-  const pairing = new PairingCoordinator({
+  const pairing = new PairingCodeManager({
     store,
-    onPrompt: deps.onPairingPrompt,
-    ttlMs: deps.pairingTtlMs,
+    maxAttempts: deps.pairingMaxAttempts,
+    onCodeChanged: deps.onPairingCodeChanged,
   });
 
   const buildStatus = async (): Promise<ChatGPTStatusData> => {
@@ -92,7 +93,6 @@ export function createBridgeApp(deps: BridgeAppDependencies = {}) {
       const data: BridgeHealthData = {
         status: 'ok',
         pairingRequired: true,
-        interactivePairing: pairing.isInteractive,
         version: BRIDGE_VERSION,
         host: BRIDGE_DEFAULTS.host,
         port,
@@ -102,16 +102,21 @@ export function createBridgeApp(deps: BridgeAppDependencies = {}) {
       };
       return okResponse(c, data);
     })
-    .post('/pairing/request', async (c) => {
-      const origin = c.req.header('origin') ?? '';
-      const data = pairing.requestPairing(origin);
-      return okResponse(c, data);
-    })
-    .get('/pairing/status/:requestId', async (c) => {
-      const origin = c.req.header('origin') ?? '';
-      const data = await pairing.pollPairing(c.req.param('requestId'), origin);
-      return okResponse(c, data);
-    })
+    .post(
+      '/pairing/exchange',
+      validator('json', (value, c) => {
+        const parsed = bridgePairingExchangeInputSchema.safeParse(value ?? {});
+        if (!parsed.success) {
+          return errResponse(c, 400, 'INVALID_INPUT', '请输入终端显示的 8 位数字配对码。');
+        }
+        return parsed.data;
+      }),
+      async (c) => {
+        const input = c.req.valid('json');
+        const data = await pairing.exchange(input.code);
+        return okResponse(c, data);
+      },
+    )
     .get('/catalog', async (c) => {
       const force = c.req.query('force') === 'true';
       const data = await catalog.getCatalog(force);
@@ -187,7 +192,7 @@ export function createBridgeApp(deps: BridgeAppDependencies = {}) {
     const supplied = encoder.encode(c.req.header('authorization') ?? '');
     const expected = encoder.encode(`Bearer ${await store.getPairingKey()}`);
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-      const message = '请在 SparkTrans 供应商设置中输入本地助手的配对密钥。';
+      const message = '请在 SparkTrans 供应商设置中输入本地助手终端显示的 8 位配对码。';
       if (c.req.path.startsWith('/v1/'))
         return c.json({ error: { type: 'authentication_error', code: 'pairing_required', message } }, 401);
       return errResponse(c, 401, 'PAIRING_REQUIRED', message);

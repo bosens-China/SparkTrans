@@ -1,137 +1,72 @@
-import { randomBytes, randomInt } from 'node:crypto';
-import type { BridgePairingRequestData, BridgePairingStatusData } from '@sparktrans/shared';
+import { randomInt, timingSafeEqual } from 'node:crypto';
+import type { BridgePairingExchangeData } from '@sparktrans/shared';
 import { SiwcError } from '../auth/siwc';
 import type { CredentialStore } from '../store/credentials';
 
-const DEFAULT_PAIRING_TTL_MS = 2 * 60 * 1000;
-const SETTLED_RETENTION_MS = 60 * 1000;
+const DEFAULT_MAX_ATTEMPTS = 5;
+const COOLDOWN_MS = 30_000;
+const encoder = new TextEncoder();
 
-export type PairingPromptHandler = (info: { code: string; origin: string; signal: AbortSignal }) => Promise<boolean>;
+export type PairingCodeChangeHandler = (code: string) => void;
 
-interface PairingEntry {
-  requestId: string;
-  code: string;
-  origin: string;
-  status: BridgePairingStatusData['status'];
-  expiresAt: number;
-  controller: AbortController;
-  timer: ReturnType<typeof setTimeout>;
-  cleanupTimer?: ReturnType<typeof setTimeout>;
+function generatePairingCode(): string {
+  return randomInt(0, 100_000_000).toString().padStart(8, '0');
 }
 
-export class PairingCoordinator {
+function safeEqual(a: string, b: string): boolean {
+  const bufA = encoder.encode(a);
+  const bufB = encoder.encode(b);
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Manages the startup 8-digit pairing code shown in the terminal,
+ * exchanging it once for the persistent pairingKey stored on disk.
+ */
+export class PairingCodeManager {
   private readonly store: CredentialStore;
-  private readonly onPrompt?: PairingPromptHandler;
-  private readonly ttlMs: number;
-  private readonly entries = new Map<string, PairingEntry>();
+  private readonly maxAttempts: number;
+  private readonly onCodeChanged?: PairingCodeChangeHandler;
+  private code = generatePairingCode();
+  private failedAttempts = 0;
+  private blockedUntil = 0;
 
-  constructor(options: { store: CredentialStore; onPrompt?: PairingPromptHandler; ttlMs?: number }) {
+  constructor(options: { store: CredentialStore; maxAttempts?: number; onCodeChanged?: PairingCodeChangeHandler }) {
     this.store = options.store;
-    this.onPrompt = options.onPrompt;
-    this.ttlMs = options.ttlMs ?? DEFAULT_PAIRING_TTL_MS;
+    this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+    this.onCodeChanged = options.onCodeChanged;
   }
 
-  get isInteractive(): boolean {
-    return Boolean(this.onPrompt);
+  get currentCode(): string {
+    return this.code;
   }
 
-  private expireIfNeeded(entry: PairingEntry): void {
-    if (entry.status === 'pending' && Date.now() >= entry.expiresAt) {
-      this.settle(entry, 'expired');
-    }
-  }
-
-  private settle(entry: PairingEntry, nextStatus: 'approved' | 'rejected' | 'expired'): void {
-    if (entry.status !== 'pending') return;
-    entry.status = nextStatus;
-    clearTimeout(entry.timer);
-    if (!entry.controller.signal.aborted) {
-      entry.controller.abort();
-    }
-    entry.cleanupTimer = setTimeout(() => {
-      this.entries.delete(entry.requestId);
-    }, SETTLED_RETENTION_MS);
-    entry.cleanupTimer.unref?.();
-  }
-
-  requestPairing(origin: string): BridgePairingRequestData {
-    if (!this.onPrompt) {
-      throw new SiwcError(
-        'INTERACTIVE_UNAVAILABLE',
-        409,
-        '当前助手运行在非交互模式下，请使用 npx sparktrans-bridge --pairing-key 手动配对。',
-      );
+  async exchange(code: string): Promise<BridgePairingExchangeData> {
+    const now = Date.now();
+    if (now < this.blockedUntil) {
+      const seconds = Math.ceil((this.blockedUntil - now) / 1000);
+      throw new SiwcError('PAIRING_RATE_LIMITED', 429, `请在 ${seconds} 秒后重新输入终端配对码。`);
     }
 
-    for (const entry of this.entries.values()) {
-      this.expireIfNeeded(entry);
-      if (entry.status === 'pending') {
-        throw new SiwcError('PAIRING_IN_PROGRESS', 409, '已有待确认的配对请求，请先在终端按回车确认或等待其过期。');
+    if (!safeEqual(code, this.code)) {
+      if (++this.failedAttempts >= this.maxAttempts) {
+        this.failedAttempts = 0;
+        this.blockedUntil = now + COOLDOWN_MS;
+        throw new SiwcError('PAIRING_RATE_LIMITED', 429, '配对码连续输错，请在 30 秒后重试。');
       }
+      throw new SiwcError('INVALID_PAIRING_CODE', 401, '配对码不正确，请核对终端显示的 8 位数字。');
     }
 
-    const requestId = randomBytes(32).toString('base64url');
-    const digits = randomInt(0, 1_000_000).toString().padStart(6, '0');
-    const code = `${digits.slice(0, 3)}-${digits.slice(3)}`;
-    const expiresAt = Date.now() + this.ttlMs;
-    const controller = new AbortController();
-
-    const entry: PairingEntry = {
-      requestId,
-      code,
-      origin,
-      status: 'pending',
-      expiresAt,
-      controller,
-      timer: setTimeout(() => {
-        this.settle(entry, 'expired');
-      }, this.ttlMs),
-    };
-    entry.timer.unref?.();
-    this.entries.set(requestId, entry);
-
-    void this.onPrompt({ code, origin, signal: controller.signal })
-      .then((approved) => {
-        this.settle(entry, approved ? 'approved' : 'rejected');
-      })
-      .catch(() => {
-        this.settle(entry, 'expired');
-      });
-
-    return { requestId, code, expiresAt };
-  }
-
-  async pollPairing(requestId: string, origin: string): Promise<BridgePairingStatusData> {
-    const entry = this.entries.get(requestId);
-    if (!entry || entry.origin !== origin) {
-      throw new SiwcError('PAIRING_NOT_FOUND', 404, '配对请求不存在或已失效，请重新发起。');
+    const pairingKey = await this.store.getPairingKey();
+    // Another exchange may have consumed this code while the key was being read.
+    if (this.code !== code) {
+      throw new SiwcError('INVALID_PAIRING_CODE', 401, '配对码已使用，请复制终端显示的新配对码。');
     }
-
-    this.expireIfNeeded(entry);
-    if (entry.status === 'pending') {
-      return { status: 'pending' };
-    }
-
-    this.entries.delete(requestId);
-    clearTimeout(entry.timer);
-    if (entry.cleanupTimer) clearTimeout(entry.cleanupTimer);
-
-    if (entry.status === 'approved') {
-      const pairingKey = await this.store.getPairingKey();
-      return { status: 'approved', pairingKey };
-    }
-
-    return { status: entry.status };
-  }
-
-  cancelActive(): void {
-    for (const entry of this.entries.values()) {
-      clearTimeout(entry.timer);
-      if (entry.cleanupTimer) clearTimeout(entry.cleanupTimer);
-      if (!entry.controller.signal.aborted) {
-        entry.controller.abort();
-      }
-    }
-    this.entries.clear();
+    do {
+      this.code = generatePairingCode();
+    } while (this.code === code);
+    this.failedAttempts = 0;
+    this.onCodeChanged?.(this.code);
+    return { pairingKey };
   }
 }

@@ -3,15 +3,13 @@ import type { BridgeRpcType } from 'sparktrans-bridge/rpc';
 import {
   apiResponseSchema,
   bridgeHealthDataSchema,
-  bridgePairingRequestDataSchema,
-  bridgePairingStatusDataSchema,
+  bridgePairingExchangeDataSchema,
   chatgptModelsDataSchema,
   chatgptSignOutDataSchema,
   chatgptStartAuthDataSchema,
   chatgptStatusDataSchema,
   type BridgeHealthData,
-  type BridgePairingRequestData,
-  type BridgePairingStatusData,
+  type BridgePairingExchangeData,
   type ChatGPTModelsData,
   type ChatGPTSignOutData,
   type ChatGPTStartAuthData,
@@ -36,7 +34,7 @@ const timedBridgeFetch: typeof globalThis.fetch = async (input, init) => {
 };
 
 function createBridgeClient(bridgeUrl: string, pairingKey?: string) {
-  if (pairingKey && !isLocalBridgeUrl(bridgeUrl)) throw new Error('配对密钥只能发送到本机助手。');
+  if (!isLocalBridgeUrl(bridgeUrl)) throw new Error('本地助手地址必须是本机回环地址。');
   return hc<BridgeRpcType>(normalizeBaseUrl(bridgeUrl), {
     fetch: timedBridgeFetch,
     headers: pairingKey ? { Authorization: `Bearer ${pairingKey}` } : {},
@@ -68,16 +66,14 @@ export const getBridgeHealth = async (bridgeUrl: string): Promise<BridgeHealthDa
   return unwrapBridgeResponse(response, bridgeHealthDataSchema);
 };
 
-export const requestBridgePairing = async (bridgeUrl: string): Promise<BridgePairingRequestData> => {
-  const response = await createBridgeClient(bridgeUrl).api.pairing.request.$post();
-  return unwrapBridgeResponse(response, bridgePairingRequestDataSchema);
-};
-
-export const pollBridgePairing = async (bridgeUrl: string, requestId: string): Promise<BridgePairingStatusData> => {
-  const response = await createBridgeClient(bridgeUrl).api.pairing.status[':requestId'].$get({
-    param: { requestId },
+export const exchangeBridgePairingCode = async (
+  bridgeUrl: string,
+  code: string,
+): Promise<BridgePairingExchangeData> => {
+  const response = await createBridgeClient(bridgeUrl).api.pairing.exchange.$post({
+    json: { code },
   });
-  return unwrapBridgeResponse(response, bridgePairingStatusDataSchema);
+  return unwrapBridgeResponse(response, bridgePairingExchangeDataSchema);
 };
 
 export const getChatGPTStatus = async (bridgeUrl: string, pairingKey?: string): Promise<ChatGPTStatusData> => {

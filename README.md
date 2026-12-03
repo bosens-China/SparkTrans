@@ -36,7 +36,7 @@ pnpm build         # 全仓库构建（shared + bridge + extension）
 ## 使用
 
 1. **纯前端模式（默认）**：打开扩展设置（工作台），进入「供应商」页面选择服务商并填写 API Key、模型 ID 与**上下文长度（Token）**；也可以填写自定义 OpenAI 兼容接口，本地模型可不填 API Key。
-2. **可选 ChatGPT 套餐一键登录**：在终端启动本机助手（发布后运行 `npx sparktrans-bridge`，本地开发运行 `pnpm dev:bridge`），首次使用时在「供应商」页点击「一键配对本地助手」，核对 6 位配对码后在助手终端按回车完成配对（后台非交互模式也可通过 `--pairing-key` 手动配对），再点击「使用 ChatGPT 继续」完成登录并选择模型。详细选项见 [packages/bridge/README.md](packages/bridge/README.md)。
+2. **可选 ChatGPT 套餐一键登录**：在终端启动本机助手（发布后运行 `npx sparktrans-bridge`，本地开发运行 `pnpm dev:bridge`），在「供应商」页输入终端显示的 8 位数字配对码，点击「配对并连接」。首次使用时，再点击「使用 ChatGPT 继续」完成登录并选择模型。详细选项见 [packages/bridge/README.md](packages/bridge/README.md)。
 3. 在普通网页中通过扩展弹窗或右键菜单使用「一键翻译」或「沉浸翻译」。一键翻译再次点击可还原原文；弹窗与阅读层支持「重新翻译此页」。
 4. 在「提示词」页面配置共享翻译要求（目标语言、译文风格、术语策略均在提示词中指定），供两种模式共用；在「翻译」与「沉浸翻译」页面可分别调整代码块翻译开关、阅读默认排版及清空对应缓存。
 

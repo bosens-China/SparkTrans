@@ -1,15 +1,12 @@
-import { createInterface } from 'node:readline/promises';
 import { serve } from '@hono/node-server';
 import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
 import { BRIDGE_VERSION, createBridgeApp } from './app';
 import { createLogger } from './logger';
-import type { PairingPromptHandler } from './pairing/session';
 import { CredentialStore, defaultDataDir } from './store/credentials';
 
 interface CliOptions {
   port: number;
   dataDir: string;
-  pairingKey: boolean;
   help: boolean;
   version: boolean;
 }
@@ -26,7 +23,6 @@ function parsePort(raw: string | undefined): number {
 function parseCliArgs(argv: string[]): CliOptions {
   let port = parsePort(process.env.SPARKTRANS_BRIDGE_PORT);
   let dataDir = defaultDataDir();
-  let pairingKey = false;
   let help = false;
   let version = false;
 
@@ -34,8 +30,6 @@ function parseCliArgs(argv: string[]): CliOptions {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') {
       help = true;
-    } else if (arg === '--pairing-key') {
-      pairingKey = true;
     } else if (arg === '--version' || arg === '-v') {
       version = true;
     } else if (arg === '--port' || arg === '-p') {
@@ -55,7 +49,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     }
   }
 
-  return { port, dataDir, help, version, pairingKey };
+  return { port, dataDir, help, version };
 }
 
 function printHelp(): void {
@@ -69,7 +63,6 @@ SparkTrans 可选本地伴侣服务（仅监听 127.0.0.1），支持 ChatGPT �
 选项:
   -p, --port <number>    本地监听端口（默认: ${BRIDGE_DEFAULTS.port}，环境变量: SPARKTRANS_BRIDGE_PORT）
       --data-dir <path>  本地凭证存储目录（默认: ~/.config/sparktrans-bridge，环境变量: SPARKTRANS_BRIDGE_DATA_DIR）
-      --pairing-key    显示当前助手的配对密钥
   -h, --help             显示帮助信息
   -v, --version          显示版本号
 `);
@@ -87,40 +80,14 @@ async function main(): Promise<void> {
   }
 
   const store = new CredentialStore(options.dataDir);
-  if (options.pairingKey) {
-    process.stdout.write(`${await store.readPairingKey()}\n`);
-    return;
-  }
-  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const onPairingPrompt: PairingPromptHandler | undefined = interactive
-    ? async ({ code, origin, signal }) => {
-        const rl = createInterface({ input: process.stdin, output: process.stdout });
-        try {
-          const answer = await rl.question(
-            `\n[SparkTrans 配对请求] 来源: ${origin || '本机客户端'}\n请核对扩展界面上的配对码: ${code}\n允许连接请按回车，拒绝请输入 n [Y/n]: `,
-            { signal },
-          );
-          const normalized = answer.trim().toLowerCase();
-          const approved = normalized === '' || normalized === 'y' || normalized === 'yes';
-          process.stdout.write(approved ? '✓ 已同意配对。\n\n' : '✗ 已拒绝配对。\n\n');
-          return approved;
-        } catch (error) {
-          if (error instanceof Error && error.name === 'AbortError') {
-            process.stdout.write('\n配对请求已超时或取消。\n\n');
-          }
-          return false;
-        } finally {
-          rl.close();
-        }
-      }
-    : undefined;
-
   const logger = createLogger();
   const { app, pairing } = createBridgeApp({
     port: options.port,
     store,
     logger,
-    onPairingPrompt,
+    onPairingCodeChanged: (code) => {
+      process.stdout.write(`\n✓ 扩展配对成功！如需配对其他浏览器，请使用新配对码：${code}\n\n`);
+    },
   });
 
   await store.getPairingKey();
@@ -134,19 +101,15 @@ async function main(): Promise<void> {
       logger.info(`SparkTrans 本地助手已启动: http://${BRIDGE_DEFAULTS.host}:${info.port}`, {
         dataDir: options.dataDir,
         docs: `http://${BRIDGE_DEFAULTS.host}:${info.port}/docs`,
-        interactivePairing: interactive,
       });
-      if (interactive) {
-        process.stdout.write(
-          '提示：在 SparkTrans 扩展的「供应商」页点击「一键配对本地助手」，然后在此按回车确认即可。\n',
-        );
-      }
+      process.stdout.write(
+        `\n配对码：${pairing.currentCode}\n复制上方 8 位数字，粘贴到 SparkTrans 扩展「供应商」页即可连接。\n\n`,
+      );
     },
   );
 
   const shutdown = (signal: string) => {
     logger.info('正在关闭 SparkTrans 本地助手', { signal });
-    pairing.cancelActive();
     server.close(() => {
       process.exit(0);
     });

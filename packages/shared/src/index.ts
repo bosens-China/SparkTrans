@@ -35,7 +35,6 @@ export function apiResponseSchema<T extends z.ZodTypeAny>(dataSchema: T) {
 export const bridgeHealthDataSchema = z.object({
   status: z.literal('ok'),
   pairingRequired: z.boolean().optional(),
-  interactivePairing: z.boolean().optional(),
   version: z.string(),
   host: z.string(),
   port: z.number().int().positive(),
@@ -46,20 +45,20 @@ export const bridgeHealthDataSchema = z.object({
 
 export type BridgeHealthData = z.infer<typeof bridgeHealthDataSchema>;
 
-export const bridgePairingRequestDataSchema = z.object({
-  requestId: z.string().min(1),
-  code: z.string().min(1),
-  expiresAt: z.number().int().positive(),
+export const bridgePairingExchangeInputSchema = z.object({
+  code: z
+    .string()
+    .transform((value) => value.replace(/[\s-]+/g, ''))
+    .pipe(z.string().regex(/^\d{8}$/)),
 });
 
-export type BridgePairingRequestData = z.infer<typeof bridgePairingRequestDataSchema>;
+export type BridgePairingExchangeInput = z.infer<typeof bridgePairingExchangeInputSchema>;
 
-export const bridgePairingStatusDataSchema = z.object({
-  status: z.enum(['pending', 'approved', 'rejected', 'expired']),
-  pairingKey: z.string().min(1).optional(),
+export const bridgePairingExchangeDataSchema = z.object({
+  pairingKey: z.string().min(1),
 });
 
-export type BridgePairingStatusData = z.infer<typeof bridgePairingStatusDataSchema>;
+export type BridgePairingExchangeData = z.infer<typeof bridgePairingExchangeDataSchema>;
 
 export const chatgptAccountSummarySchema = z.object({
   clientId: z.string().min(1),

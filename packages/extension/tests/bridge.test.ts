@@ -1,15 +1,14 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BRIDGE_DEFAULTS, SIWC_ERROR_CODES } from '@sparktrans/shared';
 import {
   activateChatGPTAccount,
   deleteChatGPTAccount,
+  exchangeBridgePairingCode,
   getBridgeHealth,
   getChatGPTStatus,
   listChatGPTModels,
-  pollBridgePairing,
-  requestBridgePairing,
   signOutChatGPTAccount,
   startChatGPTAuth,
 } from '@/src/services/bridge';
@@ -49,6 +48,16 @@ describe('extension bridge integration', () => {
     );
   });
 
+  it('rejects non-loopback pairing before sending the code', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    try {
+      await expect(exchangeBridgePairingCode('https://example.invalid', '12345678')).rejects.toThrow('本机');
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it('communicates with all local bridge API endpoints via Hono hc client', async () => {
     const statusPayload = {
       hostId: 'urn:uuid:1234',
@@ -85,7 +94,6 @@ describe('extension bridge integration', () => {
             data: {
               status: 'ok',
               pairingRequired: true,
-              interactivePairing: true,
               version: '0.1.0',
               host: '127.0.0.1',
               port: 17455,
@@ -97,24 +105,21 @@ describe('extension bridge integration', () => {
         );
         return;
       }
-      if (url.pathname === '/api/pairing/request' && req.method === 'POST') {
-        res.end(
-          JSON.stringify({
-            code: 'OK',
-            message: 'OK',
-            data: { requestId: 'req_1', code: '123-456', expiresAt: Date.now() + 60_000 },
-          }),
-        );
-        return;
-      }
-      if (url.pathname === '/api/pairing/status/req_1' && req.method === 'GET') {
-        res.end(
-          JSON.stringify({
-            code: 'OK',
-            message: 'OK',
-            data: { status: 'approved', pairingKey: 'fixture-key' },
-          }),
-        );
+      if (url.pathname === '/api/pairing/exchange' && req.method === 'POST') {
+        let rawBody = '';
+        req.on('data', (chunk) => {
+          rawBody += String(chunk);
+        });
+        req.on('end', () => {
+          expect(JSON.parse(rawBody)).toEqual({ code: '12345678' });
+          res.end(
+            JSON.stringify({
+              code: 'OK',
+              message: 'OK',
+              data: { pairingKey: 'fixture-key' },
+            }),
+          );
+        });
         return;
       }
       if (url.pathname === '/api/auth/chatgpt/status') {
@@ -184,12 +189,10 @@ describe('extension bridge integration', () => {
 
     const health = await getBridgeHealth(baseUrl);
     expect(health.status).toBe('ok');
-    expect(health.interactivePairing).toBe(true);
+    expect(health.pairingRequired).toBe(true);
 
-    const pairingReq = await requestBridgePairing(baseUrl);
-    expect(pairingReq.code).toBe('123-456');
-    const pairingRes = await pollBridgePairing(baseUrl, pairingReq.requestId);
-    expect(pairingRes).toEqual({ status: 'approved', pairingKey: 'fixture-key' });
+    const pairingRes = await exchangeBridgePairingCode(baseUrl, '12345678');
+    expect(pairingRes).toEqual({ pairingKey: 'fixture-key' });
 
     await expect(getChatGPTStatus(baseUrl)).rejects.toThrow('pairing required');
     const status = await getChatGPTStatus(baseUrl, 'fixture-key');

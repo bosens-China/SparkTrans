@@ -12,9 +12,9 @@ Optional local Hono companion service for [SparkTrans](https://github.com/sparkt
 npx sparktrans-bridge
 ```
 
-With the bridge running in an interactive terminal, click **一键配对本地助手** in the extension’s provider settings, check the 6-digit confirmation code, and press **Enter** in the terminal to approve pairing.
+With the bridge running, copy the 8-digit pairing code printed in the terminal and paste it into the extension’s provider settings to pair and connect automatically.
 
-For non-interactive/background processes, run `npx sparktrans-bridge --pairing-key` (or `pnpm dev:bridge --pairing-key` in a source checkout) and paste the key into the extension once. If you use a custom data directory, pass the same `--data-dir` to both commands.
+Each successful pairing prints a new code for the next browser. Five incorrect attempts pause pairing for 30 seconds.
 
 Account management and inference requests require the pairing key as a bearer token. Health checks, the catalog and the OAuth callback remain available before pairing.
 
@@ -23,7 +23,6 @@ Options:
 ```text
 --port <number>      Loopback port to listen on (default: 17455, env: SPARKTRANS_BRIDGE_PORT)
 --data-dir <path>    Directory for local credentials (default: ~/.config/sparktrans-bridge, env: SPARKTRANS_BRIDGE_DATA_DIR)
---pairing-key        Display the stored key for pairing an extension
 --help, -h           Show help
 --version, -v        Show version
 ```

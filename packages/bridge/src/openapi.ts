@@ -29,22 +29,30 @@ export function buildOpenApiDocument(port: number, version: string) {
           responses: { '200': { description: 'Provider catalog payload' } },
         },
       },
-      '/api/pairing/request': {
+      '/api/pairing/exchange': {
         post: {
           security: [],
-          summary: 'Request interactive terminal pairing',
-          responses: {
-            '200': { description: 'Pending pairing request ID and 6-digit code' },
-            '409': { description: 'Non-interactive mode or pairing already in progress' },
+          summary: 'Exchange startup 8-digit pairing code for bearer credentials',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['code'],
+                  properties: {
+                    code: { type: 'string' },
+                  },
+                },
+              },
+            },
           },
-        },
-      },
-      '/api/pairing/status/{requestId}': {
-        get: {
-          security: [],
-          summary: 'Poll interactive pairing approval status',
-          parameters: [{ name: 'requestId', in: 'path', required: true, schema: { type: 'string' } }],
-          responses: { '200': { description: 'Pairing status and one-time pairingKey upon approval' } },
+          responses: {
+            '200': { description: 'Persistent pairingKey for authenticated local bridge requests' },
+            '400': { description: 'Expected an 8-digit pairing code' },
+            '401': { description: 'Invalid or consumed pairing code' },
+            '429': { description: 'Too many incorrect attempts. Retry after the cooldown.' },
+          },
         },
       },
       '/api/auth/chatgpt/status': {
