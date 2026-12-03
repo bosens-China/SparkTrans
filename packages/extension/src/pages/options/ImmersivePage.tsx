@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { Button } from '@/src/components/ui/button';
 import { Select } from '@/src/components/ui/fields';
 import { ColumnsIcon, ListTreeIcon, TrashIcon, TypeIcon } from '@/src/components/ui/icons';
 import { ListRow, SectionList } from '@/src/components/ui/list';
 import { Switch } from '@/src/components/ui/switch';
+import type { NotifyFn } from '@/src/components/ui/toast';
 import { clearCache } from '@/src/services/cache';
 import type { ReaderSettings, Settings } from '@/src/services/config';
 import { READER_OPTIONS } from '@/src/shared/constants';
@@ -11,16 +13,24 @@ interface ImmersivePageProps {
   settings: Settings;
   saving: boolean;
   onUpdateReader: (patch: Partial<ReaderSettings>) => Promise<boolean>;
-  onNotify: (msg: string) => void;
+  onNotify: NotifyFn;
 }
 
 export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: ImmersivePageProps) {
   const reader = settings.readerSettings;
+  const [clearing, setClearing] = useState(false);
 
   const handleClear = async () => {
     if (!confirm('确定清空沉浸翻译的本地缓存？')) return;
-    await clearCache('immersive');
-    onNotify('已清空沉浸翻译缓存。');
+    setClearing(true);
+    try {
+      await clearCache('immersive');
+      onNotify('已清空沉浸翻译缓存。', 'success');
+    } catch {
+      onNotify('清空沉浸翻译缓存失败。', 'error');
+    } finally {
+      setClearing(false);
+    }
   };
 
   return (
@@ -41,7 +51,13 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
               className="w-36"
               value={reader.fontSize}
               disabled={saving}
-              onChange={(e) => void onUpdateReader({ fontSize: e.target.value as ReaderSettings['fontSize'] })}
+              onChange={(e) => {
+                const fontSize = e.target.value as ReaderSettings['fontSize'];
+                const label = READER_OPTIONS.fontSizes.find(([val]) => val === fontSize)?.[1] ?? fontSize;
+                void onUpdateReader({ fontSize }).then((ok) => {
+                  if (ok) onNotify(`已保存默认正文字号（${label}）。`, 'success');
+                });
+              }}
             >
               {READER_OPTIONS.fontSizes.map(([val, label]) => (
                 <option key={val} value={val}>
@@ -62,7 +78,13 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
               className="w-36"
               value={reader.width}
               disabled={saving}
-              onChange={(e) => void onUpdateReader({ width: e.target.value as ReaderSettings['width'] })}
+              onChange={(e) => {
+                const width = e.target.value as ReaderSettings['width'];
+                const label = READER_OPTIONS.widths.find(([val]) => val === width)?.[1] ?? width;
+                void onUpdateReader({ width }).then((ok) => {
+                  if (ok) onNotify(`已保存默认版心宽度（${label}）。`, 'success');
+                });
+              }}
             >
               {READER_OPTIONS.widths.map(([val, label]) => (
                 <option key={val} value={val}>
@@ -82,7 +104,11 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
               checked={reader.defaultTocOpen}
               disabled={saving}
               ariaLabel="默认展开侧边目录"
-              onCheckedChange={(checked) => void onUpdateReader({ defaultTocOpen: checked })}
+              onCheckedChange={(checked) =>
+                void onUpdateReader({ defaultTocOpen: checked }).then((ok) => {
+                  if (ok) onNotify(checked ? '已开启默认展开侧边目录。' : '已关闭默认展开侧边目录。', 'success');
+                })
+              }
             />
           }
         />
@@ -92,8 +118,8 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
           title="沉浸翻译本地缓存"
           description="整篇 Markdown 译文保存在本地 IndexedDB，再次阅读秒开。"
           right={
-            <Button size="xs" variant="destructive" disabled={saving} onClick={() => void handleClear()}>
-              清空缓存
+            <Button size="xs" variant="destructive" disabled={saving || clearing} onClick={() => void handleClear()}>
+              {clearing ? '清空中…' : '清空缓存'}
             </Button>
           }
         />

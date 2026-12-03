@@ -1,16 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { clsx } from 'clsx';
 import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
 import { Button } from '@/src/components/ui/button';
 import { Select } from '@/src/components/ui/fields';
 import { BookIcon, KeyIcon, SettingsIcon, SparkIcon, TranslateIcon } from '@/src/components/ui/icons';
 import { StatusDot } from '@/src/components/ui/list';
+import type { NoticeTone } from '@/src/components/ui/toast';
 import { changeSettings, defaults, readSettings, settingsSchema, type Settings } from '@/src/services/config';
 import { listUsage, localDay } from '@/src/services/usage';
-import { LIMITS } from '@/src/shared/constants';
+import { LIMITS, TIMINGS } from '@/src/shared/constants';
 import './App.css';
 
 type Response = { ok: boolean; error?: string };
 type PageStatus = 'original' | 'running' | 'translated' | 'partial' | 'restored';
+type PopupNotice = { text: string; tone: NoticeTone } | null;
 
 function statusInfo(status: PageStatus): { label: string; color: 'gray' | 'amber' | 'green' } {
   if (status === 'running') return { label: '翻译中', color: 'amber' };
@@ -25,13 +28,38 @@ function openProvidersPage() {
 }
 
 function App() {
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<PopupNotice>(null);
   const [busy, setBusy] = useState(false);
   const [pageSupported, setPageSupported] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState<Settings>(defaults);
   const [usage, setUsage] = useState(0);
   const [pageStatus, setPageStatus] = useState<PageStatus>('original');
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showNotice = (text: string, tone: NoticeTone = 'info', autoDismiss = tone === 'success') => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    if (!text) {
+      setNotice(null);
+      return;
+    }
+    setNotice({ text, tone });
+    if (autoDismiss) {
+      noticeTimerRef.current = window.setTimeout(() => {
+        noticeTimerRef.current = null;
+        setNotice(null);
+      }, TIMINGS.toastDurationMs);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     void readSettings()
@@ -48,7 +76,7 @@ function App() {
         new URL(tab.url).hostname === 'chromewebstore.google.com'
       ) {
         setPageSupported(false);
-        setMessage('当前页面不支持翻译（仅支持普通 http/https 网页）。');
+        showNotice('当前页面不支持翻译（仅支持普通 http/https 网页）。', 'info', false);
         return;
       }
       try {
@@ -80,8 +108,13 @@ function App() {
     try {
       const updated = await changeSettings((current) => ({ ...current, ...change }));
       setSettings(updated);
+      if ('activeProfileId' in change) {
+        const picked = updated.profiles.find((p) => p.id === updated.activeProfileId);
+        if (picked) showNotice(`已切换当前模型：${picked.name}`, 'success');
+        else showNotice('已取消选择当前模型。', 'info');
+      }
     } catch {
-      setMessage('操作失败，请检查浏览器存储权限。');
+      showNotice('操作失败，请检查浏览器存储权限。', 'error', false);
     }
   };
 
@@ -99,7 +132,7 @@ function App() {
       return;
     }
     setBusy(true);
-    setMessage('');
+    showNotice('');
     try {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
       if (
@@ -119,7 +152,7 @@ function App() {
       if (!response?.ok) throw new Error(response?.error || '无法处理页面内容。');
       window.close();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '操作失败，请检查页面权限。');
+      showNotice(error instanceof Error ? error.message : '操作失败，请检查页面权限。', 'error', false);
     } finally {
       setBusy(false);
     }
@@ -262,14 +295,14 @@ function App() {
             <div className="flex items-center justify-between pt-0.5">
               <button
                 type="button"
-                className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                className="cursor-pointer text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
                 onClick={() => void browser.tabs.create({ url: browser.runtime.getURL('/options.html#/usage') })}
               >
                 今日用量：{usage.toLocaleString()} tokens
               </button>
               <button
                 type="button"
-                className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                className="cursor-pointer text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
                 onClick={() => void browser.runtime.openOptionsPage()}
               >
                 工作台
@@ -277,13 +310,20 @@ function App() {
             </div>
           </div>
 
-          {message && (
+          {notice && (
             <div
-              role="status"
-              className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-xs text-[var(--text)] flex items-center justify-between gap-2"
+              role={notice.tone === 'error' ? 'alert' : 'status'}
+              className={clsx(
+                'flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs',
+                notice.tone === 'success'
+                  ? 'border-emerald-200 bg-emerald-50/90 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+                  : notice.tone === 'error'
+                    ? 'border-rose-200 bg-rose-50/90 text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200'
+                    : 'border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]',
+              )}
             >
-              <span>{message}</span>
-              {message.includes('设置') && (
+              <span>{notice.text}</span>
+              {notice.text.includes('设置') && (
                 <Button size="xs" onClick={openProvidersPage}>
                   去设置
                 </Button>

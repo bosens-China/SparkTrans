@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { WorkspaceLayout, type NavItem } from '@/src/components/layout/WorkspaceLayout';
 import { Button } from '@/src/components/ui/button';
+import { inferNoticeTone, type Notice, type NotifyFn } from '@/src/components/ui/toast';
 import {
   BookIcon,
   ChartIcon,
@@ -29,7 +30,7 @@ import {
 } from '@/src/services/config';
 import { bundledCatalogState, loadCatalog, syncCatalog, type CatalogState } from '@/src/services/providers';
 import { listUsage, type UsageRecord } from '@/src/services/usage';
-import { LIMITS } from '@/src/shared/constants';
+import { LIMITS, TIMINGS } from '@/src/shared/constants';
 
 type PageId = 'providers' | 'usage' | 'prompt' | 'translate' | 'immersive' | 'cache' | 'about';
 
@@ -58,10 +59,38 @@ export function Options() {
   const [catalog, setCatalog] = useState<CatalogState>(bundledCatalogState);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [usage, setUsage] = useState<UsageRecord[]>([]);
-  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [saving, setSaving] = useState(false);
   const pendingActions = useRef<Promise<void>>(Promise.resolve());
   const pendingCount = useRef(0);
+  const noticeIdRef = useRef(0);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const notify: NotifyFn = (text, tone) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    if (!text) {
+      setNotice(null);
+      return;
+    }
+    const resolvedTone = tone ?? inferNoticeTone(text);
+    setNotice({ id: ++noticeIdRef.current, text, tone: resolvedTone });
+    noticeTimerRef.current = window.setTimeout(
+      () => {
+        noticeTimerRef.current = null;
+        setNotice(null);
+      },
+      resolvedTone === 'error' ? TIMINGS.statusDismissMs : TIMINGS.toastDurationMs,
+    );
+  };
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     void readSettings()
@@ -74,7 +103,7 @@ export function Options() {
       })
       .catch(() => {
         setLoaded(true);
-        setMessage('无法读取设置。');
+        notify('无法读取设置。', 'error');
       });
     void loadCatalog().then(setCatalog);
     const changed = (changes: Record<string, { newValue?: unknown }>, area: string) => {
@@ -90,7 +119,7 @@ export function Options() {
     const refresh = () => {
       void listUsage()
         .then(setUsage)
-        .catch(() => setMessage('无法读取用量记录。'));
+        .catch(() => notify('无法读取用量记录。', 'error'));
     };
     refresh();
     window.addEventListener('focus', refresh);
@@ -102,8 +131,8 @@ export function Options() {
     try {
       const result = await syncCatalog(true, undefined, settings.bridgeUrl);
       setCatalog(result.catalog);
-      if (result.error) setMessage(`模型目录同步失败：${result.error}`);
-      else setMessage('模型目录已同步至最新版本。');
+      if (result.error) notify(`模型目录同步失败：${result.error}`, 'error');
+      else notify('模型目录已同步至最新版本。', 'success');
     } finally {
       setSyncingCatalog(false);
     }
@@ -118,7 +147,7 @@ export function Options() {
       await next;
       return true;
     } catch {
-      setMessage('操作失败，请检查浏览器存储权限。');
+      notify('操作失败，请检查浏览器存储权限。', 'error');
       return false;
     } finally {
       if (--pendingCount.current === 0) setSaving(false);
@@ -126,7 +155,7 @@ export function Options() {
   };
 
   const selectPage = (id: string) => {
-    setMessage('');
+    notify('');
     void navigate({ to: `/${id}` });
   };
 
@@ -255,7 +284,8 @@ export function Options() {
       modelStatusColor={modelStatusColor}
       onOpenProviders={() => selectPage('providers')}
       topBanner={setupBanner}
-      statusMessage={message}
+      notice={notice}
+      onDismissNotice={() => notify('')}
     >
       <PageContext.Provider
         value={{
@@ -272,7 +302,7 @@ export function Options() {
               onSavePairing={saveBridgePairing}
               onUpdateBridgeUrl={updateBridgeUrl}
               onDismissChatGPTWelcome={dismissChatGPTWelcome}
-              onNotify={setMessage}
+              onNotify={notify}
             />
           ),
           usage: (
@@ -282,25 +312,20 @@ export function Options() {
             />
           ),
           prompt: (
-            <PromptPage
-              value={settings.translationPreference}
-              saving={saving}
-              onSave={savePrompt}
-              onNotify={setMessage}
-            />
+            <PromptPage value={settings.translationPreference} saving={saving} onSave={savePrompt} onNotify={notify} />
           ),
           translate: (
             <TranslatePage
               settings={settings}
               saving={saving}
               onUpdateCodeBlocks={updateCodeBlocks}
-              onNotify={setMessage}
+              onNotify={notify}
             />
           ),
           immersive: (
-            <ImmersivePage settings={settings} saving={saving} onUpdateReader={updateReader} onNotify={setMessage} />
+            <ImmersivePage settings={settings} saving={saving} onUpdateReader={updateReader} onNotify={notify} />
           ),
-          cache: <CachePage onNotify={setMessage} />,
+          cache: <CachePage onNotify={notify} />,
           about: <AboutPage />,
         }}
       >

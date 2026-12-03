@@ -6,6 +6,7 @@ import { Card } from '@/src/components/ui/card';
 import { Input, Select } from '@/src/components/ui/fields';
 import { DatabaseIcon, GlobeIcon, RefreshIcon } from '@/src/components/ui/icons';
 import { ListRow, SectionList } from '@/src/components/ui/list';
+import type { NotifyFn } from '@/src/components/ui/toast';
 import {
   clearCache,
   clearDomainCache,
@@ -18,7 +19,7 @@ import { LIMITS } from '@/src/shared/constants';
 import type { TranslationMode } from '@/src/shared/types';
 
 interface CachePageProps {
-  onNotify: (msg: string) => void;
+  onNotify: NotifyFn;
 }
 
 interface DomainGroup {
@@ -65,27 +66,27 @@ export function CachePage({ onNotify }: CachePageProps) {
       clearDomainCache(domain, mode),
     onSuccess: async (removed, variables) => {
       await queryClient.invalidateQueries({ queryKey: ['caches'] });
-      onNotify(`已清理「${variables.label}」的 ${removed} 条缓存。`);
+      onNotify(`已清理「${variables.label}」的 ${removed} 条缓存。`, 'success');
     },
-    onError: () => onNotify('清理域名缓存失败。'),
+    onError: () => onNotify('清理域名缓存失败。', 'error'),
   });
 
   const deleteEntryMutation = useMutation({
     mutationFn: (key: string) => deleteCache(key),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['caches'] });
-      onNotify('已删除该条缓存。');
+      onNotify('已删除该条缓存。', 'success');
     },
-    onError: () => onNotify('删除缓存失败。'),
+    onError: () => onNotify('删除缓存失败。', 'error'),
   });
 
   const clearAllMutation = useMutation({
     mutationFn: clearCache,
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['caches'] });
-      onNotify('已清空全部翻译缓存。');
+      onNotify('已清空全部翻译缓存。', 'success');
     },
-    onError: () => onNotify('清空缓存失败。'),
+    onError: () => onNotify('清空缓存失败。', 'error'),
   });
 
   const busy =
@@ -149,6 +150,12 @@ export function CachePage({ onNotify }: CachePageProps) {
     clearAllMutation.mutate();
   };
 
+  const handleRefresh = async () => {
+    const result = await cachesQuery.refetch();
+    if (result.isError) onNotify('刷新缓存列表失败。', 'error');
+    else onNotify(`已刷新缓存列表（共 ${result.data?.length ?? 0} 条）。`, 'success');
+  };
+
   const toggleExpand = (domain: string) => {
     setExpandedDomains((prev) => ({ ...prev, [domain]: !prev[domain] }));
   };
@@ -161,9 +168,9 @@ export function CachePage({ onNotify }: CachePageProps) {
           MB 时按最近访问时间自动淘汰。
         </p>
         <div className="flex shrink-0 items-center gap-2">
-          <Button size="sm" disabled={busy} onClick={() => void cachesQuery.refetch()}>
+          <Button size="sm" disabled={busy} onClick={() => void handleRefresh()}>
             <RefreshIcon className="h-3.5 w-3.5" />
-            刷新
+            {cachesQuery.isFetching ? '刷新中…' : '刷新'}
           </Button>
           <Button variant="destructive" size="sm" disabled={busy || entries.length === 0} onClick={handleClearAll}>
             清空全部
@@ -224,7 +231,7 @@ export function CachePage({ onNotify }: CachePageProps) {
       ) : cachesQuery.isError ? (
         <Card className="flex flex-col items-center justify-center gap-3 py-10 text-center">
           <p className="text-xs text-rose-600">无法读取本地缓存记录。</p>
-          <Button size="xs" onClick={() => void cachesQuery.refetch()}>
+          <Button size="xs" onClick={() => void handleRefresh()}>
             重试
           </Button>
         </Card>

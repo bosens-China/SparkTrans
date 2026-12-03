@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { Button } from '@/src/components/ui/button';
 import { CodeIcon, LayersIcon, TrashIcon } from '@/src/components/ui/icons';
 import { ListRow, SectionList, StatusDot } from '@/src/components/ui/list';
 import { Switch } from '@/src/components/ui/switch';
+import type { NotifyFn } from '@/src/components/ui/toast';
 import { clearCache } from '@/src/services/cache';
 import type { Settings } from '@/src/services/config';
 
@@ -9,14 +11,23 @@ interface TranslatePageProps {
   settings: Settings;
   saving: boolean;
   onUpdateCodeBlocks: (enabled: boolean) => Promise<boolean>;
-  onNotify: (msg: string) => void;
+  onNotify: NotifyFn;
 }
 
 export function TranslatePage({ settings, saving, onUpdateCodeBlocks, onNotify }: TranslatePageProps) {
+  const [clearing, setClearing] = useState(false);
+
   const handleClear = async () => {
     if (!confirm('确定清空一键翻译的本地缓存？')) return;
-    await clearCache('one_click');
-    onNotify('已清空一键翻译缓存。');
+    setClearing(true);
+    try {
+      await clearCache('one_click');
+      onNotify('已清空一键翻译缓存。', 'success');
+    } catch {
+      onNotify('清空一键翻译缓存失败。', 'error');
+    } finally {
+      setClearing(false);
+    }
   };
 
   return (
@@ -40,7 +51,12 @@ export function TranslatePage({ settings, saving, onUpdateCodeBlocks, onNotify }
               checked={settings.translateCodeBlocks}
               disabled={saving}
               ariaLabel="翻译代码块中的注释与字符串"
-              onCheckedChange={(checked) => void onUpdateCodeBlocks(checked)}
+              onCheckedChange={(checked) =>
+                void onUpdateCodeBlocks(checked).then((ok) => {
+                  if (ok)
+                    onNotify(checked ? '已开启代码块注释与字符串翻译。' : '已关闭代码块注释与字符串翻译。', 'success');
+                })
+              }
             />
           }
         />
@@ -56,8 +72,8 @@ export function TranslatePage({ settings, saving, onUpdateCodeBlocks, onNotify }
           title="一键翻译本地缓存"
           description="已翻译过的网页片段保存在本地 IndexedDB，命中时零开销秒开显示。"
           right={
-            <Button size="xs" variant="destructive" disabled={saving} onClick={() => void handleClear()}>
-              清空缓存
+            <Button size="xs" variant="destructive" disabled={saving || clearing} onClick={() => void handleClear()}>
+              {clearing ? '清空中…' : '清空缓存'}
             </Button>
           }
         />

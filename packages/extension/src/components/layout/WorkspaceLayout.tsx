@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { clsx } from 'clsx';
 import { SparkIcon } from '@/src/components/ui/icons';
 import { StatusDot } from '@/src/components/ui/list';
+import { Toast, type Notice } from '@/src/components/ui/toast';
 
 export interface NavItem {
   id: string;
@@ -20,7 +21,8 @@ interface WorkspaceLayoutProps {
   modelStatusColor?: 'green' | 'amber' | 'red' | 'gray';
   onOpenProviders?: () => void;
   topBanner?: ReactNode;
-  statusMessage?: string;
+  notice?: Notice | null;
+  onDismissNotice?: () => void;
   children: ReactNode;
 }
 
@@ -34,7 +36,8 @@ export function WorkspaceLayout({
   modelStatusColor,
   onOpenProviders,
   topBanner,
-  statusMessage,
+  notice,
+  onDismissNotice,
   children,
 }: WorkspaceLayoutProps) {
   const groups = Array.from(new Set(navItems.map((item) => item.group)));
@@ -56,7 +59,7 @@ export function WorkspaceLayout({
             <button
               type="button"
               onClick={onOpenProviders}
-              className="flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-xs text-[var(--text-muted)] hover:text-[var(--text)] md:hidden"
+              className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text)] md:hidden"
             >
               <StatusDot color={dotColor} />
               <span className="max-w-[140px] truncate">{activeModelLabel || '未配置模型'}</span>
@@ -126,7 +129,7 @@ export function WorkspaceLayout({
           <button
             type="button"
             onClick={onOpenProviders}
-            className="flex w-full cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+            className="flex w-full cursor-pointer items-center gap-2 text-left text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
           >
             <StatusDot color={dotColor} />
             <span className="truncate">{activeModelLabel || '未配置激活模型（点击配置）'}</span>
@@ -147,16 +150,9 @@ export function WorkspaceLayout({
 
         <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-5 md:px-6 md:py-6">
           {topBanner && <div className="mb-4">{topBanner}</div>}
-          {statusMessage && (
-            <div
-              role="status"
-              className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3.5 py-2 text-[13px] text-[var(--text)]"
-            >
-              {statusMessage}
-            </div>
-          )}
           {children}
         </main>
+        <Toast notice={notice ?? null} onDismiss={onDismissNotice ?? (() => {})} />
       </div>
     </div>
   );

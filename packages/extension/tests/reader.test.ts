@@ -41,9 +41,16 @@ describe('reader controls', () => {
     select.value = 'source';
     select.dispatchEvent(new dom.window.Event('change'));
     expect(shadow.querySelector('pre')?.textContent).toBe('译文');
+    const createObjectURL = vi.fn().mockReturnValue('blob:mock');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { ...dom.window.URL, createObjectURL, revokeObjectURL });
     const buttons = Array.from(shadow.querySelectorAll('button'));
     buttons.find((button) => button.textContent === '复制译文 MD')!.click();
     expect(writeText).toHaveBeenCalledWith('译文');
+    await vi.waitFor(() => expect(shadow.querySelector('.status-pill')?.textContent).toBe('译文已复制'));
+    buttons.find((button) => button.textContent === '下载 .md')!.click();
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(shadow.querySelector('.status-pill')?.textContent).toBe('已开始下载 .md');
     buttons.find((button) => button.textContent === '重新翻译')!.click();
     await vi.waitFor(() =>
       expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'start-task', force: true })),

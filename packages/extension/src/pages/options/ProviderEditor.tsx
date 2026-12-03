@@ -3,6 +3,7 @@ import { Button } from '@/src/components/ui/button';
 import { Card } from '@/src/components/ui/card';
 import { Input, Select } from '@/src/components/ui/fields';
 import { ArrowLeftIcon } from '@/src/components/ui/icons';
+import type { NotifyFn } from '@/src/components/ui/toast';
 import { requiredContextProfileSchema, type Profile } from '@/src/services/config';
 import { findModel, type CatalogState } from '@/src/services/providers';
 import { LIMITS } from '@/src/shared/constants';
@@ -22,7 +23,7 @@ export function ProviderEditor({
   saving: boolean;
   onClose: () => void;
   onSaveProfile: (profile: Profile) => Promise<boolean>;
-  onNotify: (message: string) => void;
+  onNotify: NotifyFn;
 }) {
   const [editingProfile, setEditingProfile] = useState<Profile>(initialProfile);
   const [testing, setTesting] = useState(false);
@@ -90,10 +91,10 @@ export function ProviderEditor({
       if (request !== modelRequest.current) return;
       if (!result.ok) throw new Error(result.error || '获取模型失败。');
       setAvailableModels(result.models ?? []);
-      onNotify(`已获取 ${result.models?.length ?? 0} 个模型；如未自动填充，请确认上下文长度。`);
+      onNotify(`已获取 ${result.models?.length ?? 0} 个模型；如未自动填充，请确认上下文长度。`, 'success');
     } catch (error) {
       if (request === modelRequest.current) {
-        onNotify(error instanceof Error ? error.message : '获取失败，请手动输入模型 ID。');
+        onNotify(error instanceof Error ? error.message : '获取失败，请手动输入模型 ID。', 'error');
       }
     } finally {
       if (request === modelRequest.current) setModelLoading(false);
@@ -119,12 +120,13 @@ export function ProviderEditor({
         typeof field === 'string' && errors[field]
           ? errors[field]
           : '请填写配置名称、有效的 Base URL、模型 ID 及上下文长度。',
+        'error',
       );
       return;
     }
     if (!(await onSaveProfile(parsed.data))) return;
     closeEditor();
-    onNotify('供应商配置已保存并设为当前使用。');
+    onNotify('供应商配置已保存并设为当前使用。', 'success');
   };
 
   const handleTest = async () => {
@@ -135,7 +137,7 @@ export function ProviderEditor({
       model: editingProfile.model.trim(),
     });
     if (!parsed.success) {
-      onNotify('请先填写完整配置信息（包括上下文长度）后再测试连接。');
+      onNotify('请先填写完整配置信息（包括上下文长度）后再测试连接。', 'error');
       return;
     }
     setTesting(true);
@@ -144,9 +146,12 @@ export function ProviderEditor({
         ok: boolean;
         error?: string;
       };
-      onNotify(result.ok ? '连接测试成功。' : `连接失败：${result.error ?? '未知错误'}`);
+      onNotify(
+        result.ok ? '连接测试成功。' : `连接失败：${result.error ?? '未知错误'}`,
+        result.ok ? 'success' : 'error',
+      );
     } catch {
-      onNotify('连接失败，请检查后台服务是否可用。');
+      onNotify('连接失败，请检查后台服务是否可用。', 'error');
     } finally {
       setTesting(false);
     }
@@ -316,7 +321,7 @@ export function ProviderEditor({
             <div className="flex gap-2">
               <Button onClick={closeEditor}>取消</Button>
               <Button variant="primary" disabled={saving} onClick={() => void handleSave()}>
-                保存并使用
+                {saving ? '保存中…' : '保存并使用'}
               </Button>
             </div>
           </div>

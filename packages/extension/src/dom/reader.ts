@@ -140,15 +140,43 @@ export async function openReader(
   document.documentElement.style.overflow = 'hidden';
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let statusFlashTimer: ReturnType<typeof setTimeout> | undefined;
+  const codeCopyTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+  let lastTaskStatus = '翻译中…';
   let translated = '';
   let closed = false;
   let lastRendered = '';
   let statusErrors = 0;
 
+  const setTaskStatus = (text: string) => {
+    if (statusFlashTimer) {
+      clearTimeout(statusFlashTimer);
+      statusFlashTimer = undefined;
+    }
+    lastTaskStatus = text;
+    status.textContent = text;
+  };
+
+  const flashStatus = (text: string) => {
+    if (statusFlashTimer) clearTimeout(statusFlashTimer);
+    status.textContent = text;
+    statusFlashTimer = setTimeout(() => {
+      statusFlashTimer = undefined;
+      if (!closed) status.textContent = lastTaskStatus;
+    }, TIMINGS.toastDurationMs);
+  };
+
+  const clearCodeCopyTimers = () => {
+    for (const copyTimer of codeCopyTimers.values()) clearTimeout(copyTimer);
+    codeCopyTimers.clear();
+  };
+
   const dismiss = () => {
     if (closed) return;
     closed = true;
     if (timer) clearTimeout(timer);
+    if (statusFlashTimer) clearTimeout(statusFlashTimer);
+    clearCodeCopyTimers();
     document.removeEventListener('keydown', onKey);
     host.remove();
     document.documentElement.style.overflow = previousOverflow;
@@ -166,12 +194,20 @@ export async function openReader(
   };
   close.addEventListener('click', dismiss);
   document.addEventListener('keydown', onKey);
-  cancel.addEventListener('click', () => void browser.runtime.sendMessage({ type: 'cancel-task', id: taskId }));
+  cancel.addEventListener('click', () => {
+    cancel.disabled = true;
+    setTaskStatus('正在取消…');
+    void browser.runtime.sendMessage({ type: 'cancel-task', id: taskId }).catch(() => {
+      flashStatus('取消请求发送失败');
+      cancel.disabled = false;
+    });
+  });
 
   const render = async () => {
     const key = `${view.value}\0${view.value === 'original' ? markdown : translated}`;
     if (key === lastRendered) return;
     lastRendered = key;
+    clearCodeCopyTimers();
     if (view.value === 'source') {
       const pre = document.createElement('pre');
       pre.textContent = translated;
@@ -190,18 +226,26 @@ export async function openReader(
         hljs.highlightElement(code as HTMLElement);
         const copyCode = document.createElement('button');
         copyCode.textContent = '复制代码';
-        copyCode.addEventListener(
-          'click',
-          () =>
-            void navigator.clipboard
-              .writeText(code.textContent ?? '')
-              .then(() => {
-                copyCode.textContent = '已复制';
-              })
-              .catch(() => {
-                copyCode.textContent = '复制失败';
-              }),
-        );
+        copyCode.addEventListener('click', () => {
+          const prevTimer = codeCopyTimers.get(copyCode);
+          if (prevTimer) clearTimeout(prevTimer);
+          void navigator.clipboard
+            .writeText(code.textContent ?? '')
+            .then(() => {
+              copyCode.textContent = '已复制';
+            })
+            .catch(() => {
+              copyCode.textContent = '复制失败';
+            })
+            .finally(() => {
+              if (closed) return;
+              const resetTimer = setTimeout(() => {
+                codeCopyTimers.delete(copyCode);
+                if (!closed && copyCode.isConnected) copyCode.textContent = '复制代码';
+              }, TIMINGS.toastDurationMs);
+              codeCopyTimers.set(copyCode, resetTimer);
+            });
+        });
         code.parentElement?.append(copyCode);
       }
     }
@@ -232,25 +276,31 @@ export async function openReader(
       void navigator.clipboard
         .writeText(translated)
         .then(() => {
-          status.textContent = '译文已复制';
+          flashStatus('译文已复制');
         })
         .catch(() => {
-          status.textContent = '复制失败，请检查剪贴板权限';
+          flashStatus('复制失败，请检查剪贴板权限');
         }),
   );
   download.addEventListener('click', () => {
-    const url = URL.createObjectURL(new Blob([translated], { type: 'text/markdown;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${title.replace(/[\\/:*?"<>|]/g, '_') || 'translation'}.md`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), TIMINGS.downloadRevokeDelayMs);
+    try {
+      const url = URL.createObjectURL(new Blob([translated], { type: 'text/markdown;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${title.replace(/[\\/:*?"<>|]/g, '_') || 'translation'}.md`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), TIMINGS.downloadRevokeDelayMs);
+      flashStatus('已开始下载 .md');
+    } catch {
+      flashStatus('下载失败，请重试');
+    }
   });
   force.addEventListener(
     'click',
     () =>
       void (async () => {
         force.disabled = true;
+        setTaskStatus('正在重新翻译…');
         try {
           const next = await browser.runtime.sendMessage({
             type: 'start-task',
@@ -266,7 +316,7 @@ export async function openReader(
           retry.hidden = true;
           void poll();
         } catch (error) {
-          status.textContent = error instanceof Error ? error.message : '无法重新翻译。';
+          setTaskStatus(error instanceof Error ? error.message : '无法重新翻译。');
           force.disabled = false;
         }
       })(),
@@ -276,6 +326,7 @@ export async function openReader(
     () =>
       void (async () => {
         retry.disabled = true;
+        setTaskStatus('正在重试失败内容…');
         try {
           const result = await browser.runtime.sendMessage({ type: 'retry-task', id: taskId });
           if (!result?.ok) throw new Error(result?.error ?? '无法重试。');
@@ -284,7 +335,7 @@ export async function openReader(
           cancel.disabled = false;
           void poll();
         } catch (error) {
-          status.textContent = error instanceof Error ? error.message : '无法重试。';
+          setTaskStatus(error instanceof Error ? error.message : '无法重试。');
         } finally {
           retry.disabled = false;
         }
@@ -300,7 +351,7 @@ export async function openReader(
       const progress = event?.type === 'STATE_SNAPSHOT' ? (event.snapshot as TranslationProgress) : null;
       if (closed) return;
       if (!progress) {
-        status.textContent = '任务已中断，请重新翻译。';
+        setTaskStatus('任务已中断，请重新翻译。');
         cancel.disabled = true;
         force.disabled = false;
         return;
@@ -317,7 +368,7 @@ export async function openReader(
       progressBar.hidden = progress.status !== 'running' && progress.status !== 'pending';
       await render();
       if (closed) return;
-      status.textContent = progressText(progress);
+      setTaskStatus(progressText(progress));
       if (progress.status === 'running' || progress.status === 'pending')
         timer = setTimeout(() => void poll(), TIMINGS.pollIntervalMs);
       else {
@@ -328,10 +379,10 @@ export async function openReader(
     } catch {
       if (closed) return;
       if (++statusErrors <= TIMINGS.maxPollErrors) {
-        status.textContent = '连接中断，正在重试…';
+        setTaskStatus('连接中断，正在重试…');
         timer = setTimeout(() => void poll(), TIMINGS.pollErrorRetryIntervalMs);
       } else {
-        status.textContent = '任务状态不可用。';
+        setTaskStatus('任务状态不可用。');
         cancel.disabled = true;
         force.disabled = false;
       }

@@ -9,6 +9,7 @@ import { Card } from '@/src/components/ui/card';
 import { Input, Select } from '@/src/components/ui/fields';
 import { RefreshIcon, ShieldIcon, SparkIcon } from '@/src/components/ui/icons';
 import { StatusDot } from '@/src/components/ui/list';
+import type { NotifyFn } from '@/src/components/ui/toast';
 import {
   BridgePairingRequired,
   activateChatGPTAccount,
@@ -76,7 +77,7 @@ interface ChatGPTBridgeCardProps {
   onUpdateBridgeUrl: (url: string) => Promise<boolean>;
   onDismissWelcome: () => Promise<boolean>;
   onSaveProfile: (profile: Profile) => Promise<boolean>;
-  onNotify: (msg: string) => void;
+  onNotify: NotifyFn;
 }
 
 export function ChatGPTBridgeCard({
@@ -151,7 +152,7 @@ export function ChatGPTBridgeCard({
       setContextLengthOverride(null);
       void queryClient.invalidateQueries({ queryKey: ['bridge', 'models', bridgeUrl] });
       if (!nextActive.planUsageEnabled) {
-        onNotify('已完成登录，但未勾选套餐使用权限，请点击“重新授权”。');
+        onNotify('已完成登录，但未勾选套餐使用权限，请点击“重新授权”。', 'error');
         return;
       }
       const label = nextActive.email || nextActive.label;
@@ -170,13 +171,14 @@ export function ChatGPTBridgeCard({
               switched
                 ? `ChatGPT 登录成功（${label}），已自动切换默认翻译模型为 ChatGPT 套餐。`
                 : `ChatGPT 登录成功：${label}`,
+              'success',
             );
           })
           .catch(() => {
-            onNotify(`ChatGPT 登录成功：${label}`);
+            onNotify(`ChatGPT 登录成功：${label}`, 'success');
           });
       } else {
-        onNotify(`ChatGPT 登录成功：${label}`);
+        onNotify(`ChatGPT 登录成功：${label}`, 'success');
       }
     });
   }, [
@@ -201,14 +203,14 @@ export function ChatGPTBridgeCard({
       clearAuthTimeout();
       authTimeoutRef.current = window.setTimeout(() => {
         setAuthPending(false);
-        onNotify('登录等待超时，如已完成授权请点击“重新检测”。');
+        onNotify('登录等待超时，如已完成授权请点击“重新检测”。', 'error');
       }, AUTH_POLL_TIMEOUT_MS);
       await browser.tabs.create({ url: result.authorizeUrl });
-      onNotify('已打开 ChatGPT 授权页面，请在浏览器中完成登录并同意权限。');
+      onNotify('已打开 ChatGPT 授权页面，请在浏览器中完成登录并同意权限。', 'info');
     },
     onError: (error) => {
       setAuthPending(false);
-      onNotify(error instanceof Error ? error.message : '无法发起 ChatGPT 登录。');
+      onNotify(error instanceof Error ? error.message : '无法发起 ChatGPT 登录。', 'error');
     },
   });
 
@@ -230,9 +232,9 @@ export function ChatGPTBridgeCard({
         onActivate,
         onSaveProfile,
       }).catch(() => false);
-      onNotify(switched ? '本地助手已连接，已自动切换默认翻译模型为 ChatGPT 套餐。' : '本地助手已连接。');
+      onNotify(switched ? '本地助手已连接，已自动切换默认翻译模型为 ChatGPT 套餐。' : '本地助手已连接。', 'success');
     },
-    onError: (error) => onNotify(error instanceof Error ? error.message : '配对失败。'),
+    onError: (error) => onNotify(error instanceof Error ? error.message : '配对失败。', 'error'),
   });
 
   const activateMutation = useMutation({
@@ -243,10 +245,10 @@ export function ChatGPTBridgeCard({
       setContextLengthOverride(null);
       void queryClient.invalidateQueries({ queryKey: ['bridge', 'models', bridgeUrl] });
       const nextActive = nextStatus.accounts.find((item) => item.active);
-      onNotify(`已切换 ChatGPT 账号：${nextActive?.email || nextActive?.label || clientId}`);
+      onNotify(`已切换 ChatGPT 账号：${nextActive?.email || nextActive?.label || clientId}`, 'success');
     },
     onError: (error) => {
-      onNotify(error instanceof Error ? error.message : '切换账号失败。');
+      onNotify(error instanceof Error ? error.message : '切换账号失败。', 'error');
     },
   });
 
@@ -260,10 +262,11 @@ export function ChatGPTBridgeCard({
         result.revokedRemotely
           ? '已退出登录并吊销远端会话。'
           : '已清除本机登录令牌（未能确认远端吊销，可在 ChatGPT 设置中断开连接）。',
+        'success',
       );
     },
     onError: (error) => {
-      onNotify(error instanceof Error ? error.message : '退出登录失败。');
+      onNotify(error instanceof Error ? error.message : '退出登录失败。', 'error');
     },
   });
 
@@ -274,10 +277,10 @@ export function ChatGPTBridgeCard({
       setSelectedSlugOverride(null);
       setContextLengthOverride(null);
       void queryClient.invalidateQueries({ queryKey: ['bridge', 'models', bridgeUrl] });
-      onNotify('已删除该 ChatGPT 账号记录。');
+      onNotify('已删除该 ChatGPT 账号记录。', 'success');
     },
     onError: (error) => {
-      onNotify(error instanceof Error ? error.message : '删除账号失败。');
+      onNotify(error instanceof Error ? error.message : '删除账号失败。', 'error');
     },
   });
 
@@ -305,11 +308,11 @@ export function ChatGPTBridgeCard({
   const handleApplyModel = async () => {
     const slug = selectedSlug.trim();
     if (!slug) {
-      onNotify('请先选择一个 ChatGPT 模型。');
+      onNotify('请先选择一个 ChatGPT 模型。', 'error');
       return;
     }
     if (!Number.isInteger(contextLength) || contextLength < LIMITS.contextLengthMin) {
-      onNotify('请填写有效的上下文长度（至少 256 Token）。');
+      onNotify('请填写有效的上下文长度（至少 256 Token）。', 'error');
       return;
     }
     const saved = await onSaveProfile({
@@ -324,15 +327,15 @@ export function ChatGPTBridgeCard({
       maxConcurrency: LIMITS.defaultMaxConcurrency,
       requestTimeout: LIMITS.defaultRequestTimeout,
     });
-    if (saved) onNotify(`已将 ${slug}（通过 ChatGPT 套餐）设为当前翻译模型。`);
+    if (saved) onNotify(`已将 ${slug}（通过 ChatGPT 套餐）设为当前翻译模型。`, 'success');
   };
 
   const handleCopyCommand = async () => {
     try {
       await navigator.clipboard.writeText('npx sparktrans-bridge');
-      onNotify('已复制命令：npx sparktrans-bridge');
+      onNotify('已复制命令：npx sparktrans-bridge', 'success');
     } catch {
-      onNotify('请手动在终端运行：npx sparktrans-bridge');
+      onNotify('请手动在终端运行：npx sparktrans-bridge', 'info');
     }
   };
 
@@ -344,10 +347,37 @@ export function ChatGPTBridgeCard({
       }
       if (!(await onUpdateBridgeUrl(normalized))) return;
       setEditedUrl(null);
-      onNotify('已更新本地助手地址。');
+      onNotify('已更新本地助手地址。', 'success');
     } catch {
-      onNotify('请输入有效的本地助手地址（如 http://127.0.0.1:17455）。');
+      onNotify('请输入有效的本地助手地址（如 http://127.0.0.1:17455）。', 'error');
     }
+  };
+
+  const handleRecheck = async () => {
+    const healthResult = await healthQuery.refetch();
+    if (!healthResult.isSuccess) {
+      onNotify('未检测到本地助手，请确认已在终端运行 npx sparktrans-bridge。', 'error');
+      return;
+    }
+    if (!healthResult.data?.pairingRequired) {
+      onNotify('检测到旧版助手，请升级本地助手以启用安全配对。', 'error');
+      return;
+    }
+    if (!pairingKey) {
+      onNotify('已检测到本地助手，请输入 8 位配对码完成连接。', 'info');
+      return;
+    }
+    const statusResult = await statusQuery.refetch();
+    if (statusResult.error instanceof BridgePairingRequired) {
+      onNotify('已检测到本地助手，请输入 8 位配对码完成连接。', 'info');
+      return;
+    }
+    if (statusResult.isError) {
+      onNotify(statusResult.error instanceof Error ? statusResult.error.message : '读取本地助手状态失败。', 'error');
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ['bridge', 'models', bridgeUrl] });
+    onNotify('本地助手连接正常，状态已刷新。', 'success');
   };
 
   return (
@@ -365,12 +395,7 @@ export function ChatGPTBridgeCard({
             </span>
           </Badge>
         </div>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={checking}
-          onClick={() => void queryClient.invalidateQueries({ queryKey: ['bridge'] })}
-        >
+        <Button size="xs" variant="ghost" disabled={checking} onClick={() => void handleRecheck()}>
           <RefreshIcon className="h-3 w-3" />
           重新检测
         </Button>
@@ -419,7 +444,16 @@ export function ChatGPTBridgeCard({
                 >
                   管理用量
                 </a>
-                <Button size="xs" variant="primary" onClick={() => void onDismissWelcome()}>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  disabled={saving}
+                  onClick={() =>
+                    void onDismissWelcome().then((ok) => {
+                      if (ok) onNotify('已确认套餐使用提示。', 'success');
+                    })
+                  }
+                >
                   知道了
                 </Button>
               </div>

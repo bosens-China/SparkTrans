@@ -7,6 +7,7 @@ import { Card } from '@/src/components/ui/card';
 import { KeyIcon, PlusIcon, RefreshIcon } from '@/src/components/ui/icons';
 import { ListRow, SectionList, StatusDot } from '@/src/components/ui/list';
 import { Switch } from '@/src/components/ui/switch';
+import type { NotifyFn } from '@/src/components/ui/toast';
 import { type Profile, type Settings } from '@/src/services/config';
 import { type CatalogState } from '@/src/services/providers';
 import { LIMITS } from '@/src/shared/constants';
@@ -39,7 +40,7 @@ interface ProvidersPageProps {
   onSavePairing: (url: string, key: string) => Promise<boolean>;
   onUpdateBridgeUrl: (url: string) => Promise<boolean>;
   onDismissChatGPTWelcome: () => Promise<boolean>;
-  onNotify: (msg: string) => void;
+  onNotify: NotifyFn;
 }
 
 export function ProvidersPage({
@@ -168,7 +169,10 @@ export function ProvidersPage({
                     <Button
                       size="xs"
                       variant="ghost"
-                      onClick={() => openEditor({ ...p, id: crypto.randomUUID(), name: `${p.name} 副本` })}
+                      onClick={() => {
+                        openEditor({ ...p, id: crypto.randomUUID(), name: `${p.name} 副本` });
+                        onNotify(`已复制「${p.name}」的配置，修改后保存即可创建。`, 'info');
+                      }}
                     >
                       复制
                     </Button>
@@ -178,7 +182,10 @@ export function ProvidersPage({
                       disabled={saving}
                       className="hover:text-rose-600"
                       onClick={() => {
-                        if (confirm('确定删除此供应商配置？')) void onRemove(p.id);
+                        if (!confirm('确定删除此供应商配置？')) return;
+                        void onRemove(p.id).then((ok) => {
+                          if (ok) onNotify(`已删除供应商「${p.name}」。`, 'success');
+                        });
                       }}
                     >
                       删除
@@ -187,7 +194,11 @@ export function ProvidersPage({
                       checked={isActive}
                       disabled={saving || isActive}
                       ariaLabel={`启用 ${p.name}`}
-                      onCheckedChange={() => void onActivate(p.id)}
+                      onCheckedChange={() =>
+                        void onActivate(p.id).then((ok) => {
+                          if (ok) onNotify(`已切换当前供应商为「${p.name}」。`, 'success');
+                        })
+                      }
                     />
                   </>
                 }

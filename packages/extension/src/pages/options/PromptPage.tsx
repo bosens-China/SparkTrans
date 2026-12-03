@@ -3,6 +3,7 @@ import { Button } from '@/src/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/src/components/ui/card';
 import { Textarea } from '@/src/components/ui/fields';
 import { PromptIcon } from '@/src/components/ui/icons';
+import type { NotifyFn } from '@/src/components/ui/toast';
 import { translationPrompt } from '@/src/core/prompt';
 import { DEFAULT_TRANSLATION_PROMPT, LIMITS } from '@/src/shared/constants';
 
@@ -10,21 +11,21 @@ interface PromptPageProps {
   value: string;
   saving: boolean;
   onSave: (value: string) => Promise<boolean>;
-  onNotify: (msg: string) => void;
+  onNotify: NotifyFn;
 }
 
 export function PromptPage({ value, saving, onSave, onNotify }: PromptPageProps) {
   const [editedDraft, setEditedDraft] = useState<string | null>(null);
   const draft = editedDraft ?? value;
 
-  const handleSave = async (next = draft) => {
+  const handleSave = async (next = draft, restored = false) => {
     if (next.length > LIMITS.translationPromptMaxLength) {
-      onNotify(`翻译提示词不能超过 ${LIMITS.translationPromptMaxLength} 个字符。`);
+      onNotify(`翻译提示词不能超过 ${LIMITS.translationPromptMaxLength} 个字符。`, 'error');
       return;
     }
     if (!(await onSave(next))) return;
     setEditedDraft(null);
-    onNotify('翻译提示词已保存。');
+    onNotify(restored ? '已恢复默认翻译提示词并保存。' : '翻译提示词已保存。', 'success');
   };
 
   return (
@@ -62,11 +63,11 @@ export function PromptPage({ value, saving, onSave, onNotify }: PromptPageProps)
             {draft.length} / {LIMITS.translationPromptMaxLength} 字符
           </span>
           <div className="flex gap-2">
-            <Button disabled={saving} onClick={() => void handleSave(DEFAULT_TRANSLATION_PROMPT)}>
+            <Button disabled={saving} onClick={() => void handleSave(DEFAULT_TRANSLATION_PROMPT, true)}>
               恢复默认
             </Button>
             <Button variant="primary" disabled={saving} onClick={() => void handleSave()}>
-              保存提示词
+              {saving ? '保存中…' : '保存提示词'}
             </Button>
           </div>
         </div>

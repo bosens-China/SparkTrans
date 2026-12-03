@@ -12,6 +12,35 @@ type PageState = {
 };
 let state: PageState | undefined;
 let starting = false;
+let activeTransientHost: HTMLElement | undefined;
+let activeTransientTimer: ReturnType<typeof setTimeout> | undefined;
+
+const STATUS_STYLE =
+  ':host{all:initial}.status{position:fixed;bottom:16px;right:16px;z-index:2147483647;padding:10px 14px;border-radius:10px;background:#fff;color:#18181b;border:1px solid #e4e4e7;font:13px system-ui,-apple-system,sans-serif;display:flex;gap:10px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.1)}button{cursor:pointer;font:inherit;border-radius:6px;border:1px solid #e4e4e7;background:#f4f4f5;color:inherit;padding:4px 10px}button:hover{background:#e4e4e7}@media(prefers-color-scheme:dark){.status{background:#18181b;color:#f4f4f5;border-color:#27272a}button{border-color:#3f3f46;background:#27272a}button:hover{background:#3f3f46}}';
+
+function dismissTransientStatus() {
+  if (activeTransientTimer) {
+    clearTimeout(activeTransientTimer);
+    activeTransientTimer = undefined;
+  }
+  activeTransientHost?.remove();
+  activeTransientHost = undefined;
+}
+
+function showTransientStatus(document: Document, text: string) {
+  dismissTransientStatus();
+  const host = document.createElement('div');
+  const shadow = host.attachShadow({ mode: 'closed' });
+  const style = document.createElement('style');
+  style.textContent = STATUS_STYLE;
+  const bar = document.createElement('div');
+  bar.className = 'status';
+  bar.textContent = text;
+  shadow.append(style, bar);
+  document.documentElement.append(host);
+  activeTransientHost = host;
+  activeTransientTimer = setTimeout(dismissTransientStatus, TIMINGS.toastDurationMs);
+}
 
 export function pageStatus(document: Document): 'original' | 'running' | 'translated' | 'partial' | 'restored' {
   if (starting) return 'running';
@@ -30,6 +59,7 @@ export async function translatePage(document: Document, force = false, options: 
   if (state?.state === 'translated' || state?.state === 'partial') {
     for (const snapshot of state.text.nodes.values()) restoreTranslation(snapshot);
     state.state = 'original';
+    showTransientStatus(document, '已还原原文');
     return;
   }
   if (state?.state === 'original') {
@@ -40,6 +70,7 @@ export async function translatePage(document: Document, force = false, options: 
     state.incomplete ||= skipped;
     state.state = state.incomplete ? 'partial' : 'translated';
     if (skipped) throw new Error('部分内容无法安全回填，已保留原文');
+    showTransientStatus(document, '已切换为译文');
     return;
   }
   if (state?.state === 'running' || starting) return;
@@ -72,11 +103,11 @@ export async function translatePage(document: Document, force = false, options: 
   const current: PageState = { text, state: 'running', incomplete: true, taskId: id, url };
   state = current;
 
+  dismissTransientStatus();
   const host = document.createElement('div');
   const shadow = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
-  style.textContent =
-    ':host{all:initial}.status{position:fixed;bottom:16px;right:16px;z-index:2147483647;padding:10px 14px;border-radius:10px;background:#fff;color:#18181b;border:1px solid #e4e4e7;font:13px system-ui,-apple-system,sans-serif;display:flex;gap:10px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.1)}button{cursor:pointer;font:inherit;border-radius:6px;border:1px solid #e4e4e7;background:#f4f4f5;color:inherit;padding:4px 10px}button:hover{background:#e4e4e7}@media(prefers-color-scheme:dark){.status{background:#18181b;color:#f4f4f5;border-color:#27272a}button{border-color:#3f3f46;background:#27272a}button:hover{background:#3f3f46}}';
+  style.textContent = STATUS_STYLE;
 
   const bar = document.createElement('div');
   bar.className = 'status';
@@ -94,7 +125,14 @@ export async function translatePage(document: Document, force = false, options: 
   shadow.append(style, bar);
   document.documentElement.append(host);
 
-  cancel.addEventListener('click', () => void browser.runtime.sendMessage({ type: 'cancel-task', id: current.taskId }));
+  cancel.addEventListener('click', () => {
+    cancel.disabled = true;
+    label.textContent = '正在取消…';
+    void browser.runtime.sendMessage({ type: 'cancel-task', id: current.taskId }).catch(() => {
+      label.textContent = '取消请求发送失败';
+      cancel.disabled = false;
+    });
+  });
   const applied = new Set<string>();
   const skipped = new Set<string>();
   let statusErrors = 0;
@@ -106,6 +144,7 @@ export async function translatePage(document: Document, force = false, options: 
     () =>
       void (async () => {
         retry.disabled = true;
+        label.textContent = '正在重试失败内容…';
         try {
           const response = await browser.runtime.sendMessage({ type: 'retry-task', id: current.taskId });
           if (!response?.ok) throw new Error(response?.error ?? '无法重试。');

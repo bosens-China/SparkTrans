@@ -47,6 +47,9 @@ describe('in-place translation', () => {
     await translatePage(document);
     expect(document.querySelector('p')?.textContent).toBe('Hello');
     expect(document.querySelector('code')?.textContent).toBe('// hello');
+    expect(document.documentElement.lastElementChild?.shadowRoot?.querySelector('.status')?.textContent).toBe(
+      '已还原原文',
+    );
     document.querySelector('p')!.textContent = 'Changed by page';
     await expect(translatePage(document)).rejects.toThrow('部分内容无法安全回填');
     expect(pageStatus(document)).toBe('partial');
