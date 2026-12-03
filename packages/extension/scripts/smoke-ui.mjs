@@ -1,0 +1,117 @@
+import { chromium } from 'playwright-core';
+import { existsSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import http from 'node:http';
+
+const chromePath =
+  process.env.CHROME_PATH ??
+  (process.platform === 'darwin'
+    ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    : process.platform === 'win32'
+      ? 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+      : '/usr/bin/google-chrome');
+if (!existsSync(chromePath)) throw new Error('Set CHROME_PATH to a Chromium executable before running this check.');
+const extensionPath = resolve('.output/chrome-mv3');
+const dir = await mkdtemp(join(tmpdir(), 'sparktrans-ui-'));
+const server = http.createServer((req, res) => {
+  if (req.url === '/v1/chat/completions') {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const content = JSON.parse(body).messages.at(-1).content;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(
+        `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\ndata: [DONE]\n\n`,
+      );
+    });
+  } else {
+    res.end('<title>Example</title><main><h1>Title</h1><p>Hello</p><h2>Next</h2><p>World</p></main>');
+  }
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+let context;
+try {
+  context = await chromium.launchPersistentContext(dir, {
+    executablePath: chromePath,
+    headless: true,
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
+  });
+  const sw = context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker'));
+  const id = new URL(sw.url()).host;
+  const settings = await context.newPage();
+  await settings.goto(`chrome-extension://${id}/options.html#providers`);
+  await settings.evaluate(
+    async (port) =>
+      chrome.storage.local.set({
+        settings: {
+          profiles: [
+            {
+              id: 'p',
+              name: 'Local',
+              provider: 'custom',
+              baseUrl: `http://127.0.0.1:${port}/v1`,
+              apiKey: '',
+              model: 'm',
+              contextLength: 8192,
+              temperature: 0.3,
+              maxConcurrency: 3,
+              requestTimeout: 60,
+            },
+          ],
+          activeProfileId: 'p',
+        },
+      }),
+    server.address().port,
+  );
+  await settings.reload();
+  await settings.getByRole('button', { name: '新增供应商' }).click();
+  await settings.getByLabel('服务商', { exact: true }).selectOption('custom');
+  await settings.getByLabel('名称', { exact: true }).fill('Second');
+  await settings.getByLabel('Base URL', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
+  await settings.getByLabel('模型 ID', { exact: true }).fill('other');
+  await settings.getByLabel('上下文长度（Token）', { exact: true }).fill('8192');
+  // Simulate a failed settings write, then retry the same draft.
+  await settings.evaluate(() => {
+    Object.defineProperty(navigator.locks, 'request', {
+      configurable: true,
+      value: async () => {
+        Reflect.deleteProperty(navigator.locks, 'request');
+        throw new Error('Simulated storage failure');
+      },
+    });
+  });
+  const save = settings.getByRole('button', { name: '保存并使用' });
+  await save.click();
+  await settings.getByText('操作失败，请检查浏览器存储权限。').waitFor();
+  if ((await settings.getByLabel('名称', { exact: true }).inputValue()) !== 'Second') {
+    throw new Error('Failed save discarded the provider draft.');
+  }
+  await save.click();
+  await settings.waitForFunction(() => document.querySelectorAll('.profile').length === 2);
+
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${id}/popup.html`);
+  await popup.getByRole('button', { name: '一键翻译' }).waitFor();
+  await popup.getByLabel('当前模型', { exact: true }).selectOption('p');
+  await popup.waitForFunction(async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    return settings.activeProfileId === 'p';
+  });
+
+  const article = await context.newPage();
+  const url = `http://127.0.0.1:${server.address().port}/article`;
+  await article.goto(url);
+  await settings.evaluate(async (url) => {
+    const [tab] = await chrome.tabs.query({ url });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['/page.js'] });
+    const r = await chrome.tabs.sendMessage(tab.id, { type: 'immersive-translate' });
+    if (!r.ok) throw Error(r.error);
+  }, url);
+  console.log(JSON.stringify({ multipleProfiles: true, popupModelSwitch: true, readerStarted: true }));
+} finally {
+  await context?.close();
+  await new Promise((resolve) => server.close(resolve));
+  await rm(dir, { recursive: true, force: true });
+}

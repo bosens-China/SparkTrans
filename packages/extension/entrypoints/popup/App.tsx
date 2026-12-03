@@ -1,0 +1,299 @@
+import { useEffect, useState } from 'react';
+import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
+import { Button } from '@/src/components/ui/button';
+import { Select } from '@/src/components/ui/fields';
+import { BookIcon, KeyIcon, SettingsIcon, SparkIcon, TranslateIcon } from '@/src/components/ui/icons';
+import { StatusDot } from '@/src/components/ui/list';
+import { changeSettings, defaults, readSettings, settingsSchema, type Settings } from '@/src/services/config';
+import { listUsage, localDay } from '@/src/services/usage';
+import { LIMITS } from '@/src/shared/constants';
+import './App.css';
+
+type Response = { ok: boolean; error?: string };
+type PageStatus = 'original' | 'running' | 'translated' | 'partial' | 'restored';
+
+function statusInfo(status: PageStatus): { label: string; color: 'gray' | 'amber' | 'green' } {
+  if (status === 'running') return { label: '翻译中', color: 'amber' };
+  if (status === 'translated') return { label: '已翻译', color: 'green' };
+  if (status === 'partial') return { label: '部分翻译', color: 'amber' };
+  if (status === 'restored') return { label: '已还原', color: 'gray' };
+  return { label: '未翻译', color: 'gray' };
+}
+
+function openProvidersPage() {
+  void browser.tabs.create({ url: browser.runtime.getURL('/options.html#providers') });
+}
+
+function App() {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [pageSupported, setPageSupported] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [settings, setSettings] = useState<Settings>(defaults);
+  const [usage, setUsage] = useState(0);
+  const [pageStatus, setPageStatus] = useState<PageStatus>('original');
+
+  useEffect(() => {
+    void readSettings()
+      .then((next) => {
+        setSettings(next);
+        setLoaded(true);
+      })
+      .catch(() => setLoaded(true));
+    void browser.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
+      if (
+        !tab?.id ||
+        !tab.url ||
+        !/^https?:/.test(tab.url) ||
+        new URL(tab.url).hostname === 'chromewebstore.google.com'
+      ) {
+        setPageSupported(false);
+        setMessage('当前页面不支持翻译（仅支持普通 http/https 网页）。');
+        return;
+      }
+      try {
+        const response = (await browser.tabs.sendMessage(tab.id, { type: 'page-status' })) as { status?: PageStatus };
+        if (response?.status) setPageStatus(response.status);
+      } catch {
+        /* 页面尚未注入脚本。 */
+      }
+    });
+    void listUsage()
+      .then((records) =>
+        setUsage(
+          records
+            .filter((record) => record.day === localDay(new Date()))
+            .reduce((sum, record) => sum + record.input + record.output, 0),
+        ),
+      )
+      .catch(() => {});
+    const changed = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+      if (area !== 'local' || !changes.settings) return;
+      const parsed = settingsSchema.safeParse(changes.settings.newValue);
+      if (parsed.success) setSettings(parsed.data);
+    };
+    browser.storage.onChanged.addListener(changed);
+    return () => browser.storage.onChanged.removeListener(changed);
+  }, []);
+
+  const updateSetting = async (change: Partial<Settings>) => {
+    try {
+      const updated = await changeSettings((current) => ({ ...current, ...change }));
+      setSettings(updated);
+    } catch {
+      setMessage('操作失败，请检查浏览器存储权限。');
+    }
+  };
+
+  const activeProfile = settings.profiles.find((p) => p.id === settings.activeProfileId);
+  const missingProvider = loaded && !activeProfile;
+  const missingContext =
+    loaded &&
+    Boolean(activeProfile && (!activeProfile.contextLength || activeProfile.contextLength < LIMITS.contextLengthMin));
+  const blockedByProvider = missingProvider || missingContext;
+  const actionsDisabled = busy || !pageSupported || blockedByProvider;
+
+  const execute = async (action: 'immersive-translate' | 'one-click-translate' | 'one-click-force') => {
+    if (blockedByProvider) {
+      openProvidersPage();
+      return;
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (
+        !tab?.id ||
+        !tab.url ||
+        !/^https?:/.test(tab.url) ||
+        new URL(tab.url).hostname === 'chromewebstore.google.com'
+      ) {
+        throw new Error('当前页面不支持翻译。');
+      }
+      try {
+        await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ['/page.js'] });
+      } catch {
+        throw new Error('当前页面不支持翻译。');
+      }
+      const response = (await browser.tabs.sendMessage(tab.id, { type: action })) as Response;
+      if (!response?.ok) throw new Error(response?.error || '无法处理页面内容。');
+      window.close();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '操作失败，请检查页面权限。');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const status = statusInfo(pageStatus);
+  const canRetranslate = pageStatus === 'translated' || pageStatus === 'partial' || pageStatus === 'restored';
+
+  return (
+    <main className="flex w-[312px] flex-col gap-3.5 p-3.5">
+      <header className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
+            <SparkIcon className="h-3.5 w-3.5" />
+          </div>
+          <h1 className="text-sm font-semibold tracking-tight text-[var(--text)]">SparkTrans</h1>
+          {!missingProvider && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+              <StatusDot color={status.color} />
+              {status.label}
+            </span>
+          )}
+        </div>
+        <Button size="xs" variant="ghost" aria-label="设置" onClick={() => void browser.runtime.openOptionsPage()}>
+          <SettingsIcon className="h-3.5 w-3.5" />
+        </Button>
+      </header>
+
+      {!loaded ? null : missingProvider ? (
+        <div
+          role="alert"
+          className="flex flex-col gap-4 rounded-xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5 text-[13px] font-medium">
+              <KeyIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>尚未配置模型供应商</span>
+            </div>
+            <p className="text-[11px] leading-relaxed opacity-90">
+              请先在工作台添加 OpenAI、DeepSeek、OpenRouter 或本地模型，才能开始翻译网页。
+            </p>
+          </div>
+          <Button variant="primary" size="sm" className="w-full justify-center" onClick={openProvidersPage}>
+            前往配置供应商
+          </Button>
+        </div>
+      ) : (
+        <>
+          {missingContext && (
+            <div
+              role="alert"
+              className="flex flex-col gap-3.5 rounded-xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-1.5 font-medium">
+                  <KeyIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>当前模型缺少上下文长度</span>
+                </div>
+                <p className="text-[11px] leading-relaxed opacity-90">
+                  必须填写有效的上下文长度（Token），才能计算整篇与分段切分预算。
+                </p>
+              </div>
+              <Button variant="primary" size="xs" className="w-full justify-center" onClick={openProvidersPage}>
+                补充上下文长度
+              </Button>
+            </div>
+          )}
+
+          {!missingContext && (
+            <div className="flex flex-col gap-2">
+              <Button
+                variant="primary"
+                className="w-full justify-center"
+                disabled={actionsDisabled || pageStatus === 'running'}
+                onClick={() => void execute('one-click-translate')}
+              >
+                <TranslateIcon className="h-3.5 w-3.5" />
+                {pageStatus === 'translated' || pageStatus === 'partial'
+                  ? '还原原文'
+                  : pageStatus === 'restored'
+                    ? '切换译文'
+                    : '一键翻译'}
+              </Button>
+
+              <Button
+                className="w-full justify-center"
+                disabled={actionsDisabled}
+                onClick={() => void execute('immersive-translate')}
+              >
+                <BookIcon className="h-3.5 w-3.5" />
+                沉浸翻译
+              </Button>
+
+              {canRetranslate && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="w-full justify-center"
+                  disabled={actionsDisabled}
+                  onClick={() => void execute('one-click-force')}
+                >
+                  重新翻译此页
+                </Button>
+              )}
+            </div>
+          )}
+
+          <div className="border-t border-[var(--border)] pt-3 space-y-2">
+            <label className="grid gap-1 text-[11px] font-medium text-[var(--text-muted)]">
+              <span>当前模型</span>
+              <Select
+                aria-label="当前模型"
+                value={settings.activeProfileId}
+                onChange={(event) => void updateSetting({ activeProfileId: event.target.value })}
+              >
+                <option value="">请选择供应商模型</option>
+                {settings.profiles.map((profile) => (
+                  <option value={profile.id} key={profile.id}>
+                    {profile.name} · {profile.model}
+                    {!profile.contextLength || profile.contextLength < LIMITS.contextLengthMin ? '（缺上下文）' : ''}
+                  </option>
+                ))}
+              </Select>
+            </label>
+
+            {activeProfile?.provider === BRIDGE_DEFAULTS.providerId && (
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                <span>正在使用 ChatGPT 套餐</span>
+                <a
+                  href={BRIDGE_DEFAULTS.chatgptUsageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-[var(--text)] underline underline-offset-2"
+                >
+                  管理用量
+                </a>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                onClick={() => void browser.tabs.create({ url: browser.runtime.getURL('/options.html#usage') })}
+              >
+                今日用量：{usage.toLocaleString()} tokens
+              </button>
+              <button
+                type="button"
+                className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                onClick={() => void browser.runtime.openOptionsPage()}
+              >
+                工作台
+              </button>
+            </div>
+          </div>
+
+          {message && (
+            <div
+              role="status"
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-xs text-[var(--text)] flex items-center justify-between gap-2"
+            >
+              <span>{message}</span>
+              {message.includes('设置') && (
+                <Button size="xs" onClick={openProvidersPage}>
+                  去设置
+                </Button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </main>
+  );
+}
+
+export default App;

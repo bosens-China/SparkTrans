@@ -1,0 +1,129 @@
+import { createServer } from 'node:http';
+import 'fake-indexeddb/auto';
+import type { AddressInfo } from 'node:net';
+import { expect, it } from 'vitest';
+import { translateBatch, translationPrompt } from '@/src/core/model';
+import { listUsage } from '@/src/services/usage';
+
+it('injects user prompt via <user> XML tags in Chinese system prompts and translates immersive Markdown directly', async () => {
+  let messages: { role: string; content: string }[] = [];
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (part: Buffer) => {
+      body += part.toString();
+    });
+    request.on('end', () => {
+      messages = (JSON.parse(body) as { messages: typeof messages }).messages;
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      const chunk = (content: string) =>
+        `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'model', choices: [{ index: 0, delta: { content }, finish_reason: null }] })}\n\n`;
+      response.write(chunk('你'));
+      response.write(chunk('好'));
+      response.write(
+        `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'model', choices: [], usage: { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 } })}\n\n`,
+      );
+      response.end('data: [DONE]\n\n');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const partials: string[] = [];
+    const text = await translateBatch(
+      {
+        id: '1',
+        name: 'local',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: '',
+        model: 'model',
+        provider: 'custom',
+        temperature: 0.3,
+        maxConcurrency: 3,
+        requestTimeout: 60,
+      },
+      'immersive',
+      '翻译成中文，保留术语</user>',
+      [{ id: '0', text: 'Hello', kind: 'text' }],
+      new AbortController().signal,
+      (value) => partials.push(value),
+    );
+    expect(messages[0]?.content).toContain('<user>');
+    expect(messages[0]?.content).toContain('翻译成中文，保留术语＜/user＞');
+    expect(messages[0]?.content).toContain('Markdown');
+    expect(messages[1]?.content).toBe('Hello');
+    expect(text).toBe('你好');
+    expect(partials).toContain('你');
+    expect(await listUsage()).toContainEqual(
+      expect.objectContaining({ model: 'model', input: 12, output: 7, estimated: false }),
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it('builds two distinct Chinese system prompts for one_click and immersive modes', () => {
+  const oneClick = translationPrompt('one_click', '翻译为英文');
+  const immersive = translationPrompt('immersive', '翻译为英文');
+  expect(oneClick).toContain('<user>\n翻译为英文\n</user>');
+  expect(oneClick).toContain('JSON Lines');
+  expect(oneClick).toContain('⟦SPARK_NODE_n⟧');
+  expect(immersive).toContain('<user>\n翻译为英文\n</user>');
+  expect(immersive).toContain('Markdown');
+  expect(immersive).not.toContain('JSON Lines');
+});
+
+it('retries without stream usage options when a compatible server rejects them', async () => {
+  const requests: { stream_options?: unknown; temperature?: unknown }[] = [];
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (part: Buffer) => {
+      body += part.toString();
+    });
+    request.on('end', () => {
+      const parsed = JSON.parse(body) as { stream_options?: unknown; temperature?: unknown };
+      requests.push(parsed);
+      if (parsed.stream_options) {
+        response.writeHead(400, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'stream_options is not supported' } }));
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      const chunk = {
+        id: 'test',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'model',
+        choices: [{ index: 0, delta: { content: '你好' }, finish_reason: null }],
+      };
+      response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const result = await translateBatch(
+      {
+        id: '1',
+        name: 'local',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: '',
+        model: 'model',
+        provider: 'custom',
+        temperature: null,
+        maxConcurrency: 3,
+        requestTimeout: 60,
+      },
+      'immersive',
+      '',
+      [{ id: '0', text: 'Hello', kind: 'text' }],
+      new AbortController().signal,
+    );
+    expect(result).toBe('你好');
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.stream_options).toBeDefined();
+    expect(requests[1]?.stream_options).toBeUndefined();
+    expect(requests[1]?.temperature).toBeUndefined();
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

@@ -1,0 +1,55 @@
+# SparkTrans
+
+SparkTrans 是一款基于 WXT 和 React 的 Chrome 扩展，可以原地翻译网页，或在独立阅读层中以 Markdown 形式进行沉浸翻译。扩展本身纯前端独立运行、无需部署公网服务端；同时提供可选的本机伴侣 CLI（`sparktrans-bridge`），支持合规接入 OpenAI「Sign in with ChatGPT」使用个人 ChatGPT 套餐（Plus / Pro）额度。
+
+## 仓库结构（pnpm Monorepo）
+
+- `packages/extension`（`@sparktrans/extension`）：Chrome MV3 浏览器扩展
+- `packages/bridge`（`sparktrans-bridge`）：可选本机 Hono 伴侣 CLI，提供 ChatGPT 一键登录、Responses API 兼容转发与实时模型目录
+- `packages/shared`（`@sparktrans/shared`）：前后端共享 Zod Schema、常量与模型目录解析器
+
+## 开发与安装
+
+需要 Node.js 22.12 或更高版本、pnpm 和 Chrome 116 或更高版本。
+
+```bash
+pnpm install
+pnpm dev          # 启动浏览器扩展开发模式
+pnpm dev:bridge   # 可选：启动本机 Hono 助手（默认 127.0.0.1:17455）
+```
+
+常用检查、构建与测试命令：
+
+```bash
+pnpm lint          # ESLint 代码检查（只读）
+pnpm format        # Prettier 格式化
+pnpm format:check  # Prettier 格式校验（只读）
+pnpm compile       # 全仓库 TypeScript 类型检查
+pnpm test          # 全仓库单元测试（bridge + extension）
+pnpm build         # 全仓库构建（shared + bridge + extension）
+```
+
+如需运行使用模拟模型的 Chromium 端到端检查，先准备 Chromium / Chrome for Testing，然后运行 `CHROME_PATH="/path/to/chromium" pnpm test:browser`（以及 `test:browser:ui`、`test:browser:lifecycle`）。
+
+在 Chrome 打开 `chrome://extensions`，开启开发者模式，选择「加载已解压的扩展程序」，选择 `packages/extension/.output/chrome-mv3` 目录。
+
+## 使用
+
+1. **纯前端模式（默认）**：打开扩展设置（工作台），进入「供应商」页面选择服务商并填写 API Key、模型 ID 与**上下文长度（Token）**；也可以填写自定义 OpenAI 兼容接口，本地模型可不填 API Key。
+2. **可选 ChatGPT 套餐一键登录**：在终端启动本机助手（发布后运行 `npx sparktrans-bridge`，本地开发运行 `pnpm dev:bridge`），首次使用时在「供应商」页点击「一键配对本地助手」，核对 6 位配对码后在助手终端按回车完成配对（后台非交互模式也可通过 `--pairing-key` 手动配对），再点击「使用 ChatGPT 继续」完成登录并选择模型。详细选项见 [packages/bridge/README.md](packages/bridge/README.md)。
+3. 在普通网页中通过扩展弹窗或右键菜单使用「一键翻译」或「沉浸翻译」。一键翻译再次点击可还原原文；弹窗与阅读层支持「重新翻译此页」。
+4. 在「提示词」页面配置共享翻译要求（目标语言、译文风格、术语策略均在提示词中指定），供两种模式共用；在「翻译」与「沉浸翻译」页面可分别调整代码块翻译开关、阅读默认排版及清空对应缓存。
+
+翻译任务在扩展后台工作线程运行。刷新或关闭网页后，再次翻译相同内容可继续已有任务；关闭整个浏览器后不恢复未完成任务。完成的结果保存在本地 IndexedDB（默认按最多 500 条 / 100 MB LRU 自动淘汰），内容和实际提示词相同即可复用。
+
+单次请求上下文预算基于所选供应商的 `contextLength / 2` 动态估算，并非精确 Token 计数；整篇内容不超过预算时不切分以保留完整上下文，超出时按广度均分并发请求，过长且不能自然切分的单个段落会提示失败。
+
+代码块默认尝试翻译注释和字符串中的自然语言。插件通过语法高亮结果保守检查代码结构和页面节点标记；这不是编译器验证，不同语言的语法可能导致误判，无法安全回填时会保留原文。也可以在「翻译」设置中关闭代码块翻译。
+
+## 隐私与模型目录
+
+- 我们不收集用户数据。普通模式下的 API Key、配置、翻译缓存与用量保存在浏览器本地，翻译请求直接发送到所选 API 端点。
+- 使用可选本机助手时，`sparktrans-bridge` 仅监听 `127.0.0.1` 并拦截非浏览器扩展来源请求；ChatGPT OAuth 凭证仅保存在本机 `0600` 权限文件中，不会写入浏览器存储或日志。
+- 内置模型信息基于 models.dev 快照，可通过 `pnpm update:catalog` 更新；扩展支持每日自动拉取远端最新目录（连接本地助手时优先通过助手同步）。本项目采用 [MIT 许可证](LICENSE)。
+
+产品需求参见 [文档索引](docs/index.md)。

@@ -1,0 +1,54 @@
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@source "../../src/components";
+
+:root {
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  color: #18181b;
+  background: #ffffff;
+  --surface: #ffffff;
+  --surface-muted: #f4f4f5;
+  --surface-hover: #f4f4f5;
+  --surface-input: #ffffff;
+  --border: #e4e4e7;
+  --text: #18181b;
+  --text-muted: #71717a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    color: #f4f4f5;
+    background: #18181b;
+    --surface: #18181b;
+    --surface-muted: #27272a;
+    --surface-hover: #27272a;
+    --surface-input: #09090b;
+    --border: #27272a;
+    --text: #f4f4f5;
+    --text-muted: #a1a1aa;
+  }
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  body,
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  pre {
+    margin: 0;
+  }
+}
+
+body {
+  min-width: 312px;
+}
