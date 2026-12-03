@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { Hono, type Context, type Next } from 'hono';
 import { validator } from 'hono/validator';
 import {
@@ -7,75 +7,18 @@ import {
   type BridgeHealthData,
   type ChatGPTStatusData,
 } from '@sparktrans/shared';
-import { SIWC_RESOURCE, SiwcAuthService, SiwcError, type IdTokenVerifier } from './auth/siwc';
+import { SiwcAuthService, SiwcError, type IdTokenVerifier } from './auth/siwc';
 import { CatalogService } from './catalog/service';
-import {
-  chatCompletionsRequestSchema,
-  chatRequestToResponsesBody,
-  createChatCompletionChunkSse,
-  createChatCompletionJson,
-  mapSiwcUpstreamError,
-  parseResponsesSseStream,
-  ResponsesStreamError,
-} from './gateway/responses-adapter';
+import { ResponsesStreamError } from './gateway/responses-adapter';
+import { createChatCompletionsRoute } from './gateway/chat-completions';
+import { normalizeHttpErrorStatus } from './gateway/http-status';
+import { renderCallbackPage } from './auth/callback-page';
 import { createLogger, type Logger } from './logger';
 import { buildOpenApiDocument, renderSwaggerHtml } from './openapi';
 import { PairingCoordinator, type PairingPromptHandler } from './pairing/session';
 import { CredentialStore, toAccountSummary } from './store/credentials';
 
 export const BRIDGE_VERSION = '0.1.0';
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function renderCallbackPage(options: { ok: boolean; title: string; detail: string }): string {
-  const accent = options.ok ? '#16a34a' : '#dc2626';
-  const badge = options.ok ? '已完成授权' : '授权未完成';
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>${escapeHtml(options.title)} - SparkTrans</title>
-  <style>
-    :root { color-scheme: light dark; }
-    body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      display: grid; place-items: center; min-height: 100vh;
-      background: #f4f4f5; color: #18181b; padding: 24px;
-    }
-    @media (prefers-color-scheme: dark) {
-      body { background: #09090b; color: #f4f4f5; }
-      .card { background: #18181b; border-color: #27272a; }
-    }
-    .card {
-      max-width: 440px; width: 100%; background: #ffffff; border: 1px solid #e4e4e7;
-      border-radius: 16px; padding: 28px; box-shadow: 0 8px 30px rgba(0,0,0,0.06);
-    }
-    .badge {
-      display: inline-block; font-size: 12px; font-weight: 600; color: ${accent};
-      background: color-mix(in srgb, ${accent} 12%, transparent);
-      padding: 4px 10px; border-radius: 999px; margin-bottom: 12px;
-    }
-    h1 { margin: 0 0 8px; font-size: 20px; }
-    p { margin: 0; font-size: 14px; line-height: 1.6; opacity: 0.85; }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <div class="badge">${escapeHtml(badge)}</div>
-    <h1>${escapeHtml(options.title)}</h1>
-    <p>${escapeHtml(options.detail)}</p>
-  </main>
-</body>
-</html>`;
-}
 
 export function isAllowedOrigin(origin: string, port: number): boolean {
   if (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://')) {
@@ -95,23 +38,6 @@ function errResponse(
   message: string,
 ) {
   return c.json({ code, message, data: null }, status);
-}
-
-function normalizeHttpErrorStatus(status: number): 400 | 401 | 403 | 404 | 409 | 429 | 500 | 502 | 503 {
-  if (
-    status === 400 ||
-    status === 401 ||
-    status === 403 ||
-    status === 404 ||
-    status === 409 ||
-    status === 429 ||
-    status === 500 ||
-    status === 502 ||
-    status === 503
-  ) {
-    return status;
-  }
-  return status >= 500 ? 502 : 400;
 }
 
 export interface BridgeAppDependencies {
@@ -363,155 +289,7 @@ export function createBridgeApp(deps: BridgeAppDependencies = {}) {
     });
   });
 
-  app.post('/v1/chat/completions', async (c) => {
-    const rawBody = await c.req.json().catch(() => null);
-    const parsed = chatCompletionsRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        {
-          error: {
-            message: '请求体必须包含有效的 model 和 messages。',
-            type: 'invalid_request_error',
-            code: 'invalid_request',
-          },
-        },
-        400,
-      );
-    }
-
-    const requestBody = chatRequestToResponsesBody(parsed.data);
-    let { accessToken, account } = await auth.ensureValidAccessToken(undefined, false);
-
-    const callUpstream = (token: string) =>
-      fetchImpl(`${SIWC_RESOURCE}/responses`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
-        },
-        body: JSON.stringify(requestBody),
-        signal: c.req.raw.signal,
-      });
-
-    let upstream = await callUpstream(accessToken);
-    if (upstream.status === 401) {
-      ({ accessToken, account } = await auth.ensureValidAccessToken(account.clientId, true));
-      upstream = await callUpstream(accessToken);
-    }
-
-    const requestId = upstream.headers.get('x-request-id') ?? undefined;
-    if (!upstream.ok) {
-      const errorText = await upstream.text().catch(() => '');
-      const mapped = mapSiwcUpstreamError(upstream.status, errorText, requestId);
-      logger.warn('SIWC Responses upstream error', {
-        status: mapped.status,
-        code: mapped.code,
-        requestId,
-      });
-      return c.json(mapped.body, normalizeHttpErrorStatus(mapped.status));
-    }
-
-    if (!upstream.body) {
-      return c.json(
-        {
-          error: {
-            message: '上游 Responses 接口未返回流数据。',
-            type: 'api_error',
-            code: 'empty_upstream_body',
-          },
-        },
-        502,
-      );
-    }
-
-    const completionId = `chatcmpl-${randomUUID()}`;
-    const created = Math.floor(Date.now() / 1000);
-    const model = parsed.data.model;
-
-    if (!parsed.data.stream) {
-      const result = await parseResponsesSseStream(upstream.body);
-      return c.json(
-        createChatCompletionJson({
-          id: completionId,
-          created,
-          model,
-          content: result.text,
-          usage: result.usage,
-        }),
-      );
-    }
-
-    const encoder = new TextEncoder();
-    const upstreamBody = upstream.body;
-    const sseStream = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        const enqueue = (text: string) => controller.enqueue(encoder.encode(text));
-        enqueue(
-          createChatCompletionChunkSse({
-            id: completionId,
-            created,
-            model,
-            role: 'assistant',
-            deltaContent: '',
-            finishReason: null,
-          }),
-        );
-        try {
-          const result = await parseResponsesSseStream(upstreamBody, {
-            onDelta: (delta) => {
-              enqueue(
-                createChatCompletionChunkSse({
-                  id: completionId,
-                  created,
-                  model,
-                  deltaContent: delta,
-                  finishReason: null,
-                }),
-              );
-            },
-          });
-          enqueue(
-            createChatCompletionChunkSse({
-              id: completionId,
-              created,
-              model,
-              finishReason: 'stop',
-              usage: result.usage,
-            }),
-          );
-          enqueue('data: [DONE]\n\n');
-          controller.close();
-        } catch (error) {
-          const streamErr =
-            error instanceof ResponsesStreamError
-              ? {
-                  message: error.message,
-                  type: 'api_error',
-                  code: error.code,
-                  ...(error.param ? { param: error.param } : {}),
-                }
-              : {
-                  message: error instanceof Error ? error.message : '流式响应中断。',
-                  type: 'api_error',
-                  code: 'stream_error',
-                };
-          logger.warn('SIWC Responses stream aborted', { code: streamErr.code, requestId });
-          enqueue(`data: ${JSON.stringify({ error: streamErr })}\n\n`);
-          controller.close();
-        }
-      },
-    });
-
-    return new Response(sseStream, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
-      },
-    });
-  });
+  app.route('/v1', createChatCompletionsRoute(auth, fetchImpl, logger));
 
   return { app, rpc, store, catalog, auth, pairing, logger, port };
 }
