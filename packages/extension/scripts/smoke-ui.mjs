@@ -41,7 +41,7 @@ try {
   const sw = context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker'));
   const id = new URL(sw.url()).host;
   const settings = await context.newPage();
-  await settings.goto(`chrome-extension://${id}/options.html#providers`);
+  await settings.goto(`chrome-extension://${id}/options.html#/providers`);
   await settings.evaluate(
     async (port) =>
       chrome.storage.local.set({
@@ -66,6 +66,15 @@ try {
     server.address().port,
   );
   await settings.reload();
+  await settings.getByRole('button', { name: '用量', exact: true }).click();
+  await settings.waitForURL('**/options.html#/usage');
+  await settings.reload();
+  await settings.getByRole('button', { name: '供应商', exact: true }).click();
+  await settings.waitForURL('**/options.html#/providers');
+  await settings.goBack();
+  await settings.waitForURL('**/options.html#/usage');
+  await settings.goForward();
+  await settings.waitForURL('**/options.html#/providers');
   await settings.getByRole('button', { name: '新增供应商' }).click();
   await settings.getByLabel('服务商', { exact: true }).selectOption('custom');
   await settings.getByLabel('名称', { exact: true }).fill('Second');

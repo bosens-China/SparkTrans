@@ -138,14 +138,14 @@ export default defineBackground(() => {
       const settings = await readSettings();
       const activeProfile = settings.profiles.find((p) => p.id === settings.activeProfileId);
       if (!activeProfile || !activeProfile.contextLength || activeProfile.contextLength < LIMITS.contextLengthMin) {
-        await browser.tabs.create({ url: browser.runtime.getURL('/options.html#providers') });
+        await browser.tabs.create({ url: browser.runtime.getURL('/options.html#/providers') });
         return;
       }
       await browser.scripting.executeScript({ target: { tabId }, files: ['/page.js'] });
       const result = await browser.tabs.sendMessage(tabId, { type: info.menuItemId });
       void browser.action.setBadgeText({ tabId, text: '' });
       if (result?.ok === false && result.error?.includes('设置')) {
-        await browser.tabs.create({ url: browser.runtime.getURL('/options.html#providers') });
+        await browser.tabs.create({ url: browser.runtime.getURL('/options.html#/providers') });
       }
     })().catch(() => {
       void browser.action.setBadgeText({ tabId, text: '!' });

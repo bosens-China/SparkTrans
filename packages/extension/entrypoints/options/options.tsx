@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { WorkspaceLayout, type NavItem } from '@/src/components/layout/WorkspaceLayout';
 import { Button } from '@/src/components/ui/button';
 import {
@@ -42,13 +43,16 @@ const navItems: (NavItem & { id: PageId })[] = [
   { id: 'about', label: '关于', group: '其他', icon: <InfoIcon className="h-4 w-4" /> },
 ];
 
-function pageFromHash(): PageId {
-  const hash = window.location.hash.replace(/^#/, '') as PageId;
-  return navItems.some((item) => item.id === hash) ? hash : 'providers';
+const PageContext = createContext<Partial<Record<PageId, ReactNode>>>({});
+
+export function OptionsRoute({ page }: { page: PageId }) {
+  return useContext(PageContext)[page] ?? null;
 }
 
 export function Options() {
-  const [activePage, setActivePage] = useState<PageId>(pageFromHash);
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const navigate = useNavigate();
+  const activePage = navItems.find((item) => `/${item.id}` === pathname)?.id ?? 'providers';
   const [settings, setSettings] = useState<Settings>(defaults);
   const [loaded, setLoaded] = useState(false);
   const [catalog, setCatalog] = useState<CatalogState>(bundledCatalogState);
@@ -58,12 +62,6 @@ export function Options() {
   const [saving, setSaving] = useState(false);
   const pendingActions = useRef<Promise<void>>(Promise.resolve());
   const pendingCount = useRef(0);
-
-  useEffect(() => {
-    const onHash = () => setActivePage(pageFromHash());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
 
   useEffect(() => {
     void readSettings()
@@ -128,10 +126,8 @@ export function Options() {
   };
 
   const selectPage = (id: string) => {
-    const next = id as PageId;
-    setActivePage(next);
     setMessage('');
-    window.history.replaceState(null, '', `#${next}`);
+    void navigate({ to: `/${id}` });
   };
 
   const saveProfile = async (profile: Profile) => {
@@ -261,41 +257,55 @@ export function Options() {
       topBanner={setupBanner}
       statusMessage={message}
     >
-      {activePage === 'providers' && (
-        <ProvidersPage
-          settings={settings}
-          catalog={catalog}
-          syncingCatalog={syncingCatalog}
-          saving={saving}
-          onSyncCatalog={handleSyncCatalog}
-          onSaveProfile={saveProfile}
-          onActivate={activateProfile}
-          onRemove={removeProfile}
-          onSavePairing={saveBridgePairing}
-          onUpdateBridgeUrl={updateBridgeUrl}
-          onDismissChatGPTWelcome={dismissChatGPTWelcome}
-          onNotify={setMessage}
-        />
-      )}
-      {activePage === 'usage' && (
-        <UsagePage usage={usage} hasChatGPTProfile={settings.profiles.some((p) => p.provider === 'chatgpt-bridge')} />
-      )}
-      {activePage === 'prompt' && (
-        <PromptPage value={settings.translationPreference} saving={saving} onSave={savePrompt} onNotify={setMessage} />
-      )}
-      {activePage === 'translate' && (
-        <TranslatePage
-          settings={settings}
-          saving={saving}
-          onUpdateCodeBlocks={updateCodeBlocks}
-          onNotify={setMessage}
-        />
-      )}
-      {activePage === 'immersive' && (
-        <ImmersivePage settings={settings} saving={saving} onUpdateReader={updateReader} onNotify={setMessage} />
-      )}
-      {activePage === 'cache' && <CachePage onNotify={setMessage} />}
-      {activePage === 'about' && <AboutPage />}
+      <PageContext.Provider
+        value={{
+          providers: (
+            <ProvidersPage
+              settings={settings}
+              catalog={catalog}
+              syncingCatalog={syncingCatalog}
+              saving={saving}
+              onSyncCatalog={handleSyncCatalog}
+              onSaveProfile={saveProfile}
+              onActivate={activateProfile}
+              onRemove={removeProfile}
+              onSavePairing={saveBridgePairing}
+              onUpdateBridgeUrl={updateBridgeUrl}
+              onDismissChatGPTWelcome={dismissChatGPTWelcome}
+              onNotify={setMessage}
+            />
+          ),
+          usage: (
+            <UsagePage
+              usage={usage}
+              hasChatGPTProfile={settings.profiles.some((p) => p.provider === 'chatgpt-bridge')}
+            />
+          ),
+          prompt: (
+            <PromptPage
+              value={settings.translationPreference}
+              saving={saving}
+              onSave={savePrompt}
+              onNotify={setMessage}
+            />
+          ),
+          translate: (
+            <TranslatePage
+              settings={settings}
+              saving={saving}
+              onUpdateCodeBlocks={updateCodeBlocks}
+              onNotify={setMessage}
+            />
+          ),
+          immersive: (
+            <ImmersivePage settings={settings} saving={saving} onUpdateReader={updateReader} onNotify={setMessage} />
+          ),
+          cache: <CachePage onNotify={setMessage} />,
+          about: <AboutPage />,
+        }}
+      >
+        <Outlet />
+      </PageContext.Provider>
     </WorkspaceLayout>
   );
 }

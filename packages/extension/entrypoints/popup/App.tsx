@@ -21,7 +21,7 @@ function statusInfo(status: PageStatus): { label: string; color: 'gray' | 'amber
 }
 
 function openProvidersPage() {
-  void browser.tabs.create({ url: browser.runtime.getURL('/options.html#providers') });
+  void browser.tabs.create({ url: browser.runtime.getURL('/options.html#/providers') });
 }
 
 function App() {
@@ -263,7 +263,7 @@ function App() {
               <button
                 type="button"
                 className="cursor-pointer border-0 bg-transparent p-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
-                onClick={() => void browser.tabs.create({ url: browser.runtime.getURL('/options.html#usage') })}
+                onClick={() => void browser.tabs.create({ url: browser.runtime.getURL('/options.html#/usage') })}
               >
                 今日用量：{usage.toLocaleString()} tokens
               </button>

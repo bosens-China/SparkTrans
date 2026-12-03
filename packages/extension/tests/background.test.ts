@@ -74,7 +74,7 @@ it('registers context menus with URL patterns, disables when unconfigured, and d
   // 点击时未配置供应商应跳转供应商配置页
   click!({ menuItemId: 'one-click-translate' }, { id: 7, url: 'https://example.com' });
   await vi.waitFor(() =>
-    expect(tabsCreate).toHaveBeenCalledWith({ url: 'chrome-extension://ext/options.html#providers' }),
+    expect(tabsCreate).toHaveBeenCalledWith({ url: 'chrome-extension://ext/options.html#/providers' }),
   );
 
   // 配置完整模型后可正常触发翻译
