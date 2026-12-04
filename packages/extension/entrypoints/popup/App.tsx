@@ -3,16 +3,18 @@ import { clsx } from 'clsx';
 import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
 import { Button } from '@/src/components/ui/button';
 import { Select } from '@/src/components/ui/select';
-import { BookIcon, KeyIcon, SettingsIcon, SparkIcon, TranslateIcon } from '@/src/components/ui/icons';
+import { BookIcon, KeyIcon, SettingsIcon, TranslateIcon } from '@/src/components/ui/icons';
+import logo from '@/assets/logo.svg';
 import { StatusDot } from '@/src/components/ui/list';
 import type { NoticeTone } from '@/src/components/ui/toast';
 import { changeSettings, defaults, readSettings, settingsSchema, type Settings } from '@/src/services/config';
 import { listUsage, localDay } from '@/src/services/usage';
 import { LIMITS, TIMINGS } from '@/src/shared/constants';
 import { messageErrorText } from '@/src/shared/messages';
+import { pageAvailability } from '@/src/shared/urls';
 import './App.css';
 
-type Response = { ok: boolean; error?: string };
+type Response = { ok: boolean; error?: string; reason?: 'page-loading' };
 type PageStatus = 'original' | 'running' | 'translated' | 'partial' | 'restored';
 type PopupNotice = { text: string; tone: NoticeTone } | null;
 
@@ -31,7 +33,7 @@ function openProvidersPage() {
 function App() {
   const [notice, setNotice] = useState<PopupNotice>(null);
   const [busy, setBusy] = useState(false);
-  const [pageSupported, setPageSupported] = useState(true);
+  const [availability, setAvailability] = useState<ReturnType<typeof pageAvailability>>('loading');
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState<Settings>(defaults);
   const [usage, setUsage] = useState(0);
@@ -69,24 +71,28 @@ function App() {
         setLoaded(true);
       })
       .catch(() => setLoaded(true));
-    void browser.tabs.query({ active: true, currentWindow: true }).then(async ([tab]) => {
-      if (
-        !tab?.id ||
-        !tab.url ||
-        !/^https?:/.test(tab.url) ||
-        new URL(tab.url).hostname === 'chromewebstore.google.com'
-      ) {
-        setPageSupported(false);
-        showNotice('当前页面不支持翻译（仅支持普通 http/https 网页）。', 'info', false);
-        return;
-      }
+    let revision = 0;
+    const refreshTab = async () => {
+      const current = ++revision;
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+      if (current !== revision) return;
+      const availability = pageAvailability(tab);
+      setAvailability(availability);
+      setPageStatus('original');
+      if (availability !== 'ready' || !tab?.id) return;
       try {
-        const response = (await browser.tabs.sendMessage(tab.id, { type: 'page-status' })) as { status?: PageStatus };
-        if (response?.status) setPageStatus(response.status);
+        const response = await browser.tabs.sendMessage(tab.id, { type: 'page-status' });
+        if (current === revision && response?.status) setPageStatus(response.status);
       } catch {
         /* 页面尚未注入脚本。 */
       }
-    });
+    };
+    const onTabUpdated: Parameters<typeof browser.tabs.onUpdated.addListener>[0] = (_id, change, tab) => {
+      if (tab.active && (change.status || change.url)) void refreshTab();
+    };
+    browser.tabs.onUpdated.addListener(onTabUpdated);
+    browser.tabs.onActivated.addListener(refreshTab);
+    void refreshTab();
     void listUsage()
       .then((records) =>
         setUsage(
@@ -102,7 +108,12 @@ function App() {
       if (parsed.success) setSettings(parsed.data);
     };
     browser.storage.onChanged.addListener(changed);
-    return () => browser.storage.onChanged.removeListener(changed);
+    return () => {
+      revision++;
+      browser.tabs.onUpdated.removeListener(onTabUpdated);
+      browser.tabs.onActivated.removeListener(refreshTab);
+      browser.storage.onChanged.removeListener(changed);
+    };
   }, []);
 
   const updateSetting = async (change: Partial<Settings>) => {
@@ -125,7 +136,7 @@ function App() {
     loaded &&
     Boolean(activeProfile && (!activeProfile.contextLength || activeProfile.contextLength < LIMITS.contextLengthMin));
   const blockedByProvider = missingProvider || missingContext;
-  const actionsDisabled = busy || !pageSupported || blockedByProvider;
+  const actionsDisabled = busy || availability !== 'ready' || blockedByProvider;
 
   const execute = async (action: 'immersive-translate' | 'one-click-translate' | 'one-click-force') => {
     if (blockedByProvider) {
@@ -136,20 +147,26 @@ function App() {
     showNotice('');
     try {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (
-        !tab?.id ||
-        !tab.url ||
-        !/^https?:/.test(tab.url) ||
-        new URL(tab.url).hostname === 'chromewebstore.google.com'
-      ) {
-        throw new Error('当前页面不支持翻译。');
+      const availability = pageAvailability(tab);
+      if (availability === 'loading') {
+        showNotice('页面仍在加载，请稍后再试。', 'info', true);
+        return;
       }
+      if (availability !== 'ready' || !tab?.id) throw new Error('当前页面不支持翻译。');
       try {
         await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ['/page.js'] });
-      } catch {
-        throw new Error('当前页面不支持翻译。');
+      } catch (error) {
+        const msg = messageErrorText(error, '');
+        if (!msg || /cannot access|extensions gallery|chrome:\/\//i.test(msg)) {
+          throw new Error('当前页面不支持翻译。');
+        }
+        throw new Error(`页面脚本注入失败：${msg}`);
       }
       const response = (await browser.tabs.sendMessage(tab.id, { type: action })) as Response;
+      if (response?.reason === 'page-loading') {
+        showNotice('页面仍在加载，请稍后再试。', 'info', true);
+        return;
+      }
       if (!response?.ok) throw new Error(response?.error || '无法处理页面内容。');
       window.close();
     } catch (error) {
@@ -166,20 +183,26 @@ function App() {
     <main className="flex w-[312px] flex-col gap-3.5 p-3.5">
       <header className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
-            <SparkIcon className="h-3.5 w-3.5" />
-          </div>
+          <img src={logo} alt="" className="h-6 w-6 shrink-0" />
           <h1 className="text-sm font-semibold tracking-tight text-[var(--text)]">SparkTrans</h1>
-          {!missingProvider && (
+          {!missingProvider && availability !== 'loading' && (
             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
               <StatusDot color={status.color} />
-              {status.label}
+              {availability === 'unsupported' ? '当前页面不支持翻译' : status.label}
             </span>
           )}
         </div>
-        <Button size="xs" variant="ghost" aria-label="设置" onClick={() => void browser.runtime.openOptionsPage()}>
-          <SettingsIcon className="h-3.5 w-3.5" />
-        </Button>
+        <div className="group relative">
+          <Button size="xs" variant="ghost" aria-label="设置" onClick={() => void browser.runtime.openOptionsPage()}>
+            <SettingsIcon className="h-3.5 w-3.5" />
+          </Button>
+          <span
+            role="tooltip"
+            className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 whitespace-nowrap rounded-md bg-zinc-900 px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-md transition-opacity duration-100 delay-0 group-hover:opacity-100 group-hover:delay-100 group-focus-within:opacity-100 dark:bg-zinc-100 dark:text-zinc-900"
+          >
+            打开设置
+          </span>
+        </div>
       </header>
 
       {!loaded ? null : missingProvider ? (
@@ -244,7 +267,7 @@ function App() {
                 onClick={() => void execute('immersive-translate')}
               >
                 <BookIcon className="h-3.5 w-3.5" />
-                沉浸翻译
+                沉浸阅读
               </Button>
 
               {canRetranslate && (

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { clsx } from 'clsx';
-import { SparkIcon } from '@/src/components/ui/icons';
+import logo from '@/assets/logo.svg';
 import { StatusDot } from '@/src/components/ui/list';
 import { Toast, type Notice } from '@/src/components/ui/toast';
 
@@ -50,9 +50,7 @@ export function WorkspaceLayout({
       <aside className="flex shrink-0 flex-col border-b border-[var(--border)] bg-[var(--sidebar)] md:w-[220px] md:border-r md:border-b-0">
         <div className="flex h-12 items-center justify-between gap-2.5 px-4 md:h-13">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
-              <SparkIcon className="h-3.5 w-3.5" />
-            </div>
+            <img src={logo} alt="" className="h-6 w-6 shrink-0" />
             <span className="text-[14px] font-semibold tracking-tight whitespace-nowrap">SparkTrans</span>
           </div>
           {onOpenProviders && (

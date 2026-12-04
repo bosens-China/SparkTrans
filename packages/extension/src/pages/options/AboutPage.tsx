@@ -1,15 +1,14 @@
 import { Badge } from '@/src/components/ui/badge';
 import { Card } from '@/src/components/ui/card';
-import { ClockIcon, LayersIcon, PromptIcon, ShieldIcon, SparkIcon } from '@/src/components/ui/icons';
+import { ClockIcon, LayersIcon, PromptIcon, ShieldIcon } from '@/src/components/ui/icons';
+import logo from '@/assets/logo.svg';
 import { ListRow, SectionList } from '@/src/components/ui/list';
 
 export function AboutPage() {
   return (
     <div className="flex flex-col gap-5">
       <Card className="flex items-start gap-4">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
-          <SparkIcon className="h-5 w-5" />
-        </div>
+        <img src={logo} alt="" className="h-11 w-11 shrink-0" />
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold text-[var(--text)]">SparkTrans</h2>
@@ -33,7 +32,7 @@ export function AboutPage() {
         <ListRow
           icon={<PromptIcon className="h-4 w-4" />}
           title="两套中文内置提示词 + XML 安全注入"
-          description="一键翻译（JSONL + DOM 节点标记保护）与沉浸翻译（Markdown 直出流式）各自独立，用户提示词通过 <user> 标签注入，统一指定目标语言与风格。"
+          description="一键翻译（简化 HTML 输入、按标签 ID 回填 JSONL 译文）与沉浸阅读（Markdown 直出流式）各自独立，用户提示词通过 <user> 标签注入，统一指定目标语言与风格。"
         />
         <ListRow
           icon={<ShieldIcon className="h-4 w-4" />}
