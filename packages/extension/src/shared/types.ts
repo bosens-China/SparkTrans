@@ -1,5 +1,13 @@
 export type TranslationMode = 'one_click' | 'immersive';
 
+export type PageStatusCode = 'original' | 'running' | 'waiting' | 'translated' | 'partial' | 'restored';
+
+export interface PageTranslationStatus {
+  status: PageStatusCode;
+  watching: boolean;
+  incrementalRunning?: boolean;
+}
+
 export interface Unit {
   id: string;
   text: string;

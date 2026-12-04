@@ -1,6 +1,6 @@
 import { copyTextToClipboard } from '@/src/dom/clipboard';
 import { extractArticle } from '@/src/dom/extract';
-import { pageStatus, translatePage } from '@/src/dom/in-place';
+import { notifyPageUrlChanged, pageStateInfo, resumeFollowUp, stopFollowUp, translatePage } from '@/src/dom/in-place';
 import { openReader } from '@/src/dom/reader';
 import { readSettings } from '@/src/services/config';
 import { TIMINGS } from '@/src/shared/constants';
@@ -29,7 +29,15 @@ export default defineUnlistedScript(() => {
 
   listenForMessage((message) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return;
-    if (message.type === 'page-status') return Promise.resolve({ ok: true, status: pageStatus(document) });
+    if (message.type === 'page-status') return Promise.resolve({ ok: true, ...pageStateInfo(document) });
+    if (message.type === 'page-url-changed') {
+      notifyPageUrlChanged('url' in message && typeof message.url === 'string' ? message.url : undefined);
+      return Promise.resolve({ ok: true });
+    }
+    if (message.type === 'stop-follow-up') return Promise.resolve({ ok: true, ...stopFollowUp(document) });
+    if (message.type === 'resume-follow-up') {
+      return resumeFollowUp(document).then((info) => ({ ok: true, ...info }));
+    }
 
     if (
       document.readyState !== 'complete' &&
@@ -45,6 +53,7 @@ export default defineUnlistedScript(() => {
           const settings = await readSettings();
           await translatePage(document, message.type === 'one-click-force', {
             translateCodeBlocks: settings.translateCodeBlocks,
+            preference: settings.translationPreference,
           });
           return { ok: true };
         } catch (error) {

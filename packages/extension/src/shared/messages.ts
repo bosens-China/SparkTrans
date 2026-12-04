@@ -23,7 +23,7 @@ export function listenForMessage(handle: (message: unknown) => Promise<unknown> 
   });
 }
 
-export async function sendTaskControl(type: 'task-status' | 'cancel-task', id: string): Promise<unknown> {
+export async function sendTaskControl(type: 'task-status' | 'cancel-task' | 'stop-task', id: string): Promise<unknown> {
   const response = await browser.runtime.sendMessage({ type, id });
   if (response?.ok === false) throw new Error(response.error);
   return response;
@@ -44,7 +44,11 @@ export interface TaskSubscriptionHandlers {
   onError?: (error: Error) => void;
 }
 
-export function subscribeTask(taskId: string, handlers: TaskSubscriptionHandlers): () => void {
+export type TaskSubscription = (() => void) & {
+  stop: () => void;
+};
+
+export function subscribeTask(taskId: string, handlers: TaskSubscriptionHandlers): TaskSubscription {
   let closed = false;
   let terminal = false;
   let reconnects = 0;
@@ -61,14 +65,41 @@ export function subscribeTask(taskId: string, handlers: TaskSubscriptionHandlers
     port = undefined;
   };
 
-  const unsubscribe = () => {
-    closed = true;
-    if (reconnectTimer !== undefined) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = undefined;
-    }
-    cleanupPort();
-  };
+  const unsubscribe: TaskSubscription = Object.assign(
+    () => {
+      closed = true;
+      if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+      cleanupPort();
+    },
+    {
+      stop: () => {
+        closed = true;
+        if (reconnectTimer !== undefined) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = undefined;
+        }
+        const activePort = port;
+        port = undefined;
+        if (activePort) {
+          try {
+            activePort.postMessage({ type: 'stop-task', id: taskId });
+          } catch {
+            void sendTaskControl('stop-task', taskId).catch(() => {});
+          }
+          try {
+            activePort.disconnect();
+          } catch {
+            /* ignore already-disconnected port */
+          }
+        } else if (!terminal) {
+          void sendTaskControl('stop-task', taskId).catch(() => {});
+        }
+      },
+    },
+  );
 
   const connect = () => {
     if (closed || terminal) return;

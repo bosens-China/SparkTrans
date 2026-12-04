@@ -120,8 +120,11 @@ export default defineBackground(() => {
 
   browser.tabs.onActivated.addListener(() => void syncContextMenus());
   browser.windows.onFocusChanged.addListener(() => void syncContextMenus());
-  browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (tab.active && (changeInfo.url || changeInfo.status)) void syncContextMenus();
+    if (changeInfo.url) {
+      void browser.tabs.sendMessage(tabId, { type: 'page-url-changed', url: changeInfo.url }).catch(() => {});
+    }
   });
 
   browser.contextMenus.onClicked.addListener((info, tab) => {
@@ -184,17 +187,31 @@ export default defineBackground(() => {
       disconnected = true;
       unsubscribe();
     });
+    const cancelIfNoSubscribers = (id: string) => {
+      if (taskPorts.get(id)?.size) return;
+      void (async () => {
+        if (await chrome.offscreen.hasDocument()) {
+          await browser.runtime.sendMessage({ target: 'translation-worker', type: 'cancel-task', id });
+        }
+      })().catch(() => {});
+    };
     port.onMessage.addListener((raw: unknown) => {
-      if (
-        typeof raw !== 'object' ||
-        raw === null ||
-        !('type' in raw) ||
-        raw.type !== 'subscribe-task' ||
-        !('id' in raw) ||
-        typeof raw.id !== 'string'
-      ) {
+      if (typeof raw !== 'object' || raw === null || !('type' in raw) || !('id' in raw) || typeof raw.id !== 'string') {
         return;
       }
+      if (raw.type === 'stop-task') {
+        const id = raw.id;
+        if (subscribedTaskId === id) {
+          unsubscribe();
+        } else {
+          const subscribers = taskPorts.get(id);
+          subscribers?.delete(port);
+          if (subscribers && !subscribers.size) taskPorts.delete(id);
+        }
+        cancelIfNoSubscribers(id);
+        return;
+      }
+      if (raw.type !== 'subscribe-task') return;
       unsubscribe();
       const id = raw.id;
       subscribedTaskId = id;
@@ -327,6 +344,14 @@ export default defineBackground(() => {
         (await chrome.offscreen.hasDocument())
           ? browser.runtime.sendMessage({ target: 'translation-worker', type: 'cancel-task', id: message.id })
           : false)();
+    }
+    if (message.type === 'stop-task' && 'id' in message && typeof message.id === 'string') {
+      return (async () => {
+        if (taskPorts.get(message.id as string)?.size) return false;
+        return (await chrome.offscreen.hasDocument())
+          ? browser.runtime.sendMessage({ target: 'translation-worker', type: 'cancel-task', id: message.id })
+          : false;
+      })();
     }
     if (message.type === 'test-connection' && 'profile' in message) {
       return (async () => {

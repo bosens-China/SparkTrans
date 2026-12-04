@@ -1,6 +1,7 @@
 import { DOM_TRANSLATION } from '@/src/shared/constants';
-import { simplifiedHtml } from './simplified-html';
 import type { Unit } from '@/src/shared/types';
+import { clearNodeMarker, getNodeMarker, markTranslatedNode, restoreMarkedNode } from './node-markers';
+import { simplifiedHtml } from './simplified-html';
 
 export interface TextSnapshot {
   node: Text;
@@ -14,6 +15,15 @@ export interface PageText {
 }
 export interface CollectOptions {
   translateCodeBlocks?: boolean;
+  prompt?: string;
+  roots?: Element[];
+  idPrefix?: string;
+  skipNodes?: WeakSet<Text>;
+  beforeMutate?: (fn: () => void) => void;
+}
+export interface ApplyOptions {
+  prompt?: string;
+  beforeMutate?: (fn: () => void) => void;
 }
 
 function splitCodePartsByLine(codeBlock: Element, parts: TextSnapshot[]): TextSnapshot[][] {
@@ -48,18 +58,51 @@ function splitCodePartsByLine(codeBlock: Element, parts: TextSnapshot[]): TextSn
   return groups;
 }
 
+function normalizeRoots(document: Document, rawRoots?: Element[]): Element[] {
+  if (!document.body) return [];
+  if (!rawRoots?.length) return [document.body];
+  const unique = new Set<Element>();
+  for (const el of rawRoots) {
+    if (!el.isConnected || !document.body.contains(el)) continue;
+    const codeBlock = el.closest('pre');
+    unique.add(codeBlock && document.body.contains(codeBlock) ? codeBlock : el);
+  }
+  const list = Array.from(unique);
+  return list.filter((el) => !list.some((other) => other !== el && other.contains(el)));
+}
+
+function shouldCollectTextNode(node: Text, options: CollectOptions): boolean {
+  if (options.skipNodes?.has(node)) return false;
+  if (options.prompt === undefined) return true;
+  const marker = getNodeMarker(node);
+  if (!marker) return true;
+  if (node.data === marker.translated) {
+    if (marker.prompt === options.prompt) return false;
+    restoreMarkedNode(node, options.beforeMutate);
+    return true;
+  }
+  clearNodeMarker(node);
+  return true;
+}
+
 export function collectPageText(document: Document, options: CollectOptions = {}): PageText {
   const translateCodeBlocks = options.translateCodeBlocks ?? true;
+  const idPrefix = options.idPrefix ?? '';
   const units: Unit[] = [];
   const nodes = new Map<string, TextSnapshot>();
   if (!document.body) return { units, nodes };
+  const roots = normalizeRoots(document, options.roots);
+  if (!roots.length) return { units, nodes };
+
   const processedCode = new Set<Element>();
+  const seenTextNodes = new Set<Text>();
   let block: Element | null = null;
   let pending: TextSnapshot[] = [];
+
   const add = (parts: TextSnapshot[], kind: Unit['kind']) => {
     const original = parts.map((part) => part.original).join('');
     if (!original.trim()) return;
-    const id = String(units.length);
+    const id = `${idPrefix}${units.length}`;
     const grouped = parts.length > 1;
     const text = grouped ? JSON.stringify(parts.map((part) => part.original)) : original;
     const parent = parts[0]!.node.parentElement!;
@@ -85,56 +128,74 @@ export function collectPageText(document: Document, options: CollectOptions = {}
     }
     return true;
   };
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let current: Node | null;
-  while ((current = walker.nextNode())) {
-    const node = current as Text;
-    const parent = node.parentElement;
-    if (!parent) continue;
-    const codeBlock = parent.closest('pre');
-    if (codeBlock) {
-      if (!translateCodeBlocks) continue;
-      if (processedCode.has(codeBlock)) continue;
-      processedCode.add(codeBlock);
-      flush();
-      if (codeBlock.closest(DOM_TRANSLATION.excludedSelector) || !visible(codeBlock)) continue;
-      const codeWalker = document.createTreeWalker(codeBlock, NodeFilter.SHOW_TEXT);
-      const parts: TextSnapshot[] = [];
-      let codeNode: Node | null;
-      while ((codeNode = codeWalker.nextNode())) {
-        const textNode = codeNode as Text;
-        const codeParent = textNode.parentElement;
-        if (!codeParent || codeParent.closest(DOM_TRANSLATION.excludedSelector) || !visible(codeParent)) continue;
-        parts.push({ node: textNode, original: textNode.data });
-      }
-      if (!parts.length) continue;
-      if (parts.length <= 1) {
-        add(parts, 'code');
-      } else {
-        const lineGroups = splitCodePartsByLine(codeBlock, parts);
-        if (lineGroups.length <= 1) {
-          add(lineGroups[0] ?? parts, 'code');
+
+  for (const walkRoot of roots) {
+    const walker = document.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT);
+    let current: Node | null;
+    while ((current = walker.nextNode())) {
+      const node = current as Text;
+      if (seenTextNodes.has(node)) continue;
+      seenTextNodes.add(node);
+      const parent = node.parentElement;
+      if (!parent) continue;
+      const codeBlock = parent.closest('pre');
+      if (codeBlock) {
+        if (!translateCodeBlocks) continue;
+        if (processedCode.has(codeBlock)) continue;
+        processedCode.add(codeBlock);
+        flush();
+        if (codeBlock.closest(DOM_TRANSLATION.excludedSelector) || !visible(codeBlock)) continue;
+        const codeWalker = document.createTreeWalker(codeBlock, NodeFilter.SHOW_TEXT);
+        const parts: TextSnapshot[] = [];
+        let codeNode: Node | null;
+        while ((codeNode = codeWalker.nextNode())) {
+          const textNode = codeNode as Text;
+          seenTextNodes.add(textNode);
+          const codeParent = textNode.parentElement;
+          if (!codeParent || codeParent.closest(DOM_TRANSLATION.excludedSelector) || !visible(codeParent)) continue;
+          if (!shouldCollectTextNode(textNode, options)) continue;
+          parts.push({ node: textNode, original: textNode.data });
+        }
+        if (!parts.length) continue;
+        if (parts.length <= 1) {
+          add(parts, 'code');
         } else {
-          for (const group of lineGroups) {
-            const lineText = group.map((part) => part.original).join('');
-            if (!lineText.trim()) continue;
-            add(group, 'code');
+          const lineGroups = splitCodePartsByLine(codeBlock, parts);
+          if (lineGroups.length <= 1) {
+            add(lineGroups[0] ?? parts, 'code');
+          } else {
+            for (const group of lineGroups) {
+              const lineText = group.map((part) => part.original).join('');
+              if (!lineText.trim()) continue;
+              add(group, 'code');
+            }
           }
         }
+        continue;
       }
-      continue;
+      if (parent.closest(DOM_TRANSLATION.excludedSelector) || !visible(parent)) continue;
+      if (!shouldCollectTextNode(node, options)) continue;
+      const owner = parent.closest(DOM_TRANSLATION.blockOwnerSelector) ?? document.body;
+      if (owner !== block) flush();
+      block = owner;
+      pending.push({ node, original: node.data });
     }
-    if (parent.closest(DOM_TRANSLATION.excludedSelector) || !visible(parent)) continue;
-    const owner = parent.closest(DOM_TRANSLATION.blockOwnerSelector) ?? document.body;
-    if (owner !== block) flush();
-    block = owner;
-    pending.push({ node, original: node.data });
+    flush();
   }
-  flush();
   return { units, nodes };
 }
 
-export function applyTranslation(snapshot: TextSnapshot, translated: string, replacePreview = false): boolean {
+export function applyTranslation(
+  snapshot: TextSnapshot,
+  translated: string,
+  replacePreview = false,
+  options?: ApplyOptions,
+): boolean {
+  const writeData = (node: Text, value: string) => {
+    if (node.data === value) return;
+    if (options?.beforeMutate) options.beforeMutate(() => (node.data = value));
+    else node.data = value;
+  };
   const canWrite = (part: TextSnapshot) =>
     part.node.isConnected && part.node.data === (replacePreview ? part.translated : part.original);
   if (snapshot.parts) {
@@ -153,26 +214,33 @@ export function applyTranslation(snapshot: TextSnapshot, translated: string, rep
     const segments = values as string[];
     if (!snapshot.parts.every(canWrite)) return false;
     snapshot.parts.forEach((part, index) => {
-      part.translated = segments[index]!;
-      part.node.data = part.translated;
+      const next = segments[index]!;
+      part.translated = next;
+      writeData(part.node, next);
+      if (options?.prompt !== undefined) markTranslatedNode(part.node, part.original, next, options.prompt);
     });
     snapshot.translated = translated;
     return true;
   }
   if (!canWrite(snapshot)) return false;
-  snapshot.node.data = translated;
+  writeData(snapshot.node, translated);
   snapshot.translated = translated;
+  if (options?.prompt !== undefined) markTranslatedNode(snapshot.node, snapshot.original, translated, options.prompt);
   return true;
 }
 
-export function restoreTranslation(snapshot: TextSnapshot): boolean {
+export function restoreTranslation(snapshot: TextSnapshot, beforeMutate?: (fn: () => void) => void): boolean {
   if (snapshot.parts) {
     let restored = false;
-    for (const part of snapshot.parts) restored = restoreTranslation(part) || restored;
+    for (const part of snapshot.parts) restored = restoreTranslation(part, beforeMutate) || restored;
     return restored;
   }
+  clearNodeMarker(snapshot.node);
   if (!snapshot.node.isConnected || snapshot.translated === undefined || snapshot.node.data !== snapshot.translated)
     return false;
-  snapshot.node.data = snapshot.original;
+  if (snapshot.node.data !== snapshot.original) {
+    if (beforeMutate) beforeMutate(() => (snapshot.node.data = snapshot.original));
+    else snapshot.node.data = snapshot.original;
+  }
   return true;
 }

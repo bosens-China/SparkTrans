@@ -11,17 +11,18 @@ import { changeSettings, defaults, readSettings, settingsSchema, type Settings }
 import { listUsage, localDay } from '@/src/services/usage';
 import { LIMITS, TIMINGS } from '@/src/shared/constants';
 import { messageErrorText } from '@/src/shared/messages';
+import type { PageStatusCode } from '@/src/shared/types';
 import { pageAvailability } from '@/src/shared/urls';
 import './App.css';
 
-type Response = { ok: boolean; error?: string; reason?: 'page-loading' };
-type PageStatus = 'original' | 'running' | 'translated' | 'partial' | 'restored';
+type Response = { ok: boolean; error?: string; reason?: 'page-loading'; status?: PageStatusCode; watching?: boolean };
 type PopupNotice = { text: string; tone: NoticeTone } | null;
 
-function statusInfo(status: PageStatus): { label: string; color: 'gray' | 'amber' | 'green' } {
+function statusInfo(status: PageStatusCode, watching: boolean): { label: string; color: 'gray' | 'amber' | 'green' } {
   if (status === 'running') return { label: '翻译中', color: 'amber' };
-  if (status === 'translated') return { label: '已翻译', color: 'green' };
-  if (status === 'partial') return { label: '部分翻译', color: 'amber' };
+  if (status === 'waiting') return { label: '等待内容', color: 'amber' };
+  if (status === 'translated') return { label: watching ? '已翻译 · 自动补翻' : '已翻译', color: 'green' };
+  if (status === 'partial') return { label: watching ? '部分翻译 · 自动补翻' : '部分翻译', color: 'amber' };
   if (status === 'restored') return { label: '已还原', color: 'gray' };
   return { label: '未翻译', color: 'gray' };
 }
@@ -37,7 +38,8 @@ function App() {
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState<Settings>(defaults);
   const [usage, setUsage] = useState(0);
-  const [pageStatus, setPageStatus] = useState<PageStatus>('original');
+  const [pageStatus, setPageStatus] = useState<PageStatusCode>('original');
+  const [watching, setWatching] = useState(false);
   const noticeTimerRef = useRef<number | null>(null);
 
   const showNotice = (text: string, tone: NoticeTone = 'info', autoDismiss = tone === 'success') => {
@@ -45,10 +47,7 @@ function App() {
       window.clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = null;
     }
-    if (!text) {
-      setNotice(null);
-      return;
-    }
+    if (!text) return setNotice(null);
     setNotice({ text, tone });
     if (autoDismiss) {
       noticeTimerRef.current = window.setTimeout(() => {
@@ -66,11 +65,9 @@ function App() {
 
   useEffect(() => {
     void readSettings()
-      .then((next) => {
-        setSettings(next);
-        setLoaded(true);
-      })
-      .catch(() => setLoaded(true));
+      .then((next) => setSettings(next))
+      .catch(() => {})
+      .finally(() => setLoaded(true));
     let revision = 0;
     const refreshTab = async () => {
       const current = ++revision;
@@ -79,10 +76,14 @@ function App() {
       const availability = pageAvailability(tab);
       setAvailability(availability);
       setPageStatus('original');
+      setWatching(false);
       if (availability !== 'ready' || !tab?.id) return;
       try {
-        const response = await browser.tabs.sendMessage(tab.id, { type: 'page-status' });
-        if (current === revision && response?.status) setPageStatus(response.status);
+        const response = (await browser.tabs.sendMessage(tab.id, { type: 'page-status' })) as Response;
+        if (current === revision && response?.status) {
+          setPageStatus(response.status);
+          setWatching(Boolean(response.watching));
+        }
       } catch {
         /* 页面尚未注入脚本。 */
       }
@@ -122,8 +123,7 @@ function App() {
       setSettings(updated);
       if ('activeProfileId' in change) {
         const picked = updated.profiles.find((p) => p.id === updated.activeProfileId);
-        if (picked) showNotice(`已切换当前模型：${picked.name}`, 'success');
-        else showNotice('已取消选择当前模型。', 'info');
+        showNotice(picked ? `已切换当前模型：${picked.name}` : '已取消选择当前模型。', picked ? 'success' : 'info');
       }
     } catch {
       showNotice('操作失败，请检查浏览器存储权限。', 'error', false);
@@ -176,7 +176,36 @@ function App() {
     }
   };
 
-  const status = statusInfo(pageStatus);
+  const toggleFollowUp = async (action: 'stop-follow-up' | 'resume-follow-up') => {
+    setBusy(true);
+    try {
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (pageAvailability(tab) !== 'ready' || !tab?.id) throw new Error('当前页面不支持翻译。');
+      const response = (await browser.tabs.sendMessage(tab.id, { type: action })) as Response;
+      if (!response?.ok) throw new Error(response?.error || '操作失败。');
+      if (response.status) setPageStatus(response.status);
+      setWatching(Boolean(response.watching));
+      showNotice(
+        action === 'stop-follow-up' ? '已停止补翻，后续新增内容不再自动翻译。' : '已继续补翻，正在检查新增内容。',
+        'success',
+      );
+    } catch (error) {
+      showNotice(messageErrorText(error, '操作失败，请刷新页面后重试。'), 'error', false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const primaryButtonLabel =
+    pageStatus === 'translated' || pageStatus === 'partial'
+      ? '还原原文'
+      : pageStatus === 'restored'
+        ? '切换译文'
+        : pageStatus === 'waiting'
+          ? '等待页面内容…'
+          : '一键翻译';
+  const status = statusInfo(pageStatus, watching);
+  const canToggleFollowUp = pageStatus === 'waiting' || pageStatus === 'translated' || pageStatus === 'partial';
   const canRetranslate = pageStatus === 'translated' || pageStatus === 'partial' || pageStatus === 'restored';
 
   return (
@@ -250,15 +279,11 @@ function App() {
               <Button
                 variant="primary"
                 className="w-full justify-center"
-                disabled={actionsDisabled || pageStatus === 'running'}
+                disabled={actionsDisabled || pageStatus === 'running' || pageStatus === 'waiting'}
                 onClick={() => void execute('one-click-translate')}
               >
                 <TranslateIcon className="h-3.5 w-3.5" />
-                {pageStatus === 'translated' || pageStatus === 'partial'
-                  ? '还原原文'
-                  : pageStatus === 'restored'
-                    ? '切换译文'
-                    : '一键翻译'}
+                {primaryButtonLabel}
               </Button>
 
               <Button
@@ -270,16 +295,31 @@ function App() {
                 沉浸阅读
               </Button>
 
-              {canRetranslate && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="w-full justify-center"
-                  disabled={actionsDisabled}
-                  onClick={() => void execute('one-click-force')}
-                >
-                  重新翻译此页
-                </Button>
+              {(canToggleFollowUp || canRetranslate) && (
+                <div className="flex gap-1.5">
+                  {canToggleFollowUp && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="flex-1 justify-center"
+                      disabled={actionsDisabled}
+                      onClick={() => void toggleFollowUp(watching ? 'stop-follow-up' : 'resume-follow-up')}
+                    >
+                      {watching ? '停止补翻' : '继续补翻'}
+                    </Button>
+                  )}
+                  {canRetranslate && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="flex-1 justify-center"
+                      disabled={actionsDisabled}
+                      onClick={() => void execute('one-click-force')}
+                    >
+                      重新翻译此页
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
           )}
