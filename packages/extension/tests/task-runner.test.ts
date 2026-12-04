@@ -67,22 +67,29 @@ describe('runTranslation', () => {
   });
 
   it('retries temporary rate limits', async () => {
-    let attempts = 0;
-    const result = await runTranslation(
-      [units[0]!],
-      200,
-      async () => {
-        if (++attempts === 1) throw Object.assign(new Error('rate limited'), { status: 429 });
-        return '{"id":"a","value":"你好"}';
-      },
-      new AbortController().signal,
-      () => {},
-      3,
-      'one_click',
-    );
-    expect(attempts).toBe(2);
-    expect(result.status).toBe('completed');
-    expect(result.results).toEqual({ a: '你好' });
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const pending = runTranslation(
+        [units[0]!],
+        200,
+        async () => {
+          if (++attempts === 1) throw Object.assign(new Error('rate limited'), { status: 429 });
+          return '{"id":"a","value":"你好"}';
+        },
+        new AbortController().signal,
+        () => {},
+        3,
+        'one_click',
+      );
+      await vi.runAllTimersAsync();
+      const result = await pending;
+      expect(attempts).toBe(2);
+      expect(result.status).toBe('completed');
+      expect(result.results).toEqual({ a: '你好' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('streams raw markdown directly in immersive mode', async () => {
@@ -235,36 +242,43 @@ describe('runTranslation', () => {
     const percents: number[] = [];
     const unitCompletedHistory: number[] = [];
 
-    const result = await runTranslation(
-      many,
-      500,
-      async (_batch, _signal, onText) => {
-        attempts++;
-        if (attempts === 1) {
-          // Sparse output skips id "0" and jumps directly to id "1" -> position 2/3 (67%), then fails with 429
-          onText('{"id":"1","value":"翻译我"}\n', '{"id":"1","value":"翻译我"}\n');
-          throw Object.assign(new Error('rate limited'), { status: 429 });
-        }
-        return '{"id":"1","value":"翻译我"}';
-      },
-      new AbortController().signal,
-      (p) => {
-        if (typeof p.percent === 'number') percents.push(p.percent);
-        if (typeof p.unitCompleted === 'number') unitCompletedHistory.push(p.unitCompleted);
-      },
-      3,
-      'one_click',
-    );
+    vi.useFakeTimers();
+    try {
+      const pending = runTranslation(
+        many,
+        500,
+        async (_batch, _signal, onText) => {
+          attempts++;
+          if (attempts === 1) {
+            // Sparse output skips id "0" and jumps directly to id "1" -> position 2/3 (67%), then fails with 429
+            onText('{"id":"1","value":"翻译我"}\n', '{"id":"1","value":"翻译我"}\n');
+            throw Object.assign(new Error('rate limited'), { status: 429 });
+          }
+          return '{"id":"1","value":"翻译我"}';
+        },
+        new AbortController().signal,
+        (p) => {
+          if (typeof p.percent === 'number') percents.push(p.percent);
+          if (typeof p.unitCompleted === 'number') unitCompletedHistory.push(p.unitCompleted);
+        },
+        3,
+        'one_click',
+      );
+      await vi.runAllTimersAsync();
+      const result = await pending;
 
-    expect(attempts).toBe(2);
-    expect(unitCompletedHistory).toContain(2);
-    expect(percents.length).toBeGreaterThan(1);
-    for (let i = 1; i < percents.length; i++) {
-      expect(percents[i]!).toBeGreaterThanOrEqual(percents[i - 1]!);
+      expect(attempts).toBe(2);
+      expect(unitCompletedHistory).toContain(2);
+      expect(percents.length).toBeGreaterThan(1);
+      for (let i = 1; i < percents.length; i++) {
+        expect(percents[i]!).toBeGreaterThanOrEqual(percents[i - 1]!);
+      }
+      expect(result.status).toBe('completed');
+      expect(result.percent).toBe(100);
+      expect(result.results).toEqual({ '0': 'Skip me', '1': '翻译我', '2': 'Last item' });
+    } finally {
+      vi.useRealTimers();
     }
-    expect(result.status).toBe('completed');
-    expect(result.percent).toBe(100);
-    expect(result.results).toEqual({ '0': 'Skip me', '1': '翻译我', '2': 'Last item' });
   });
 
   it('stops scheduling on an authentication error', async () => {

@@ -77,37 +77,43 @@ it('subscribes to task push events over Port, reconnects on transient disconnect
   const deltas: TaskDeltaEvent[] = [];
   const onReconnecting = vi.fn();
 
-  subscribeTask('t1', {
-    onSnapshot: (s) => snapshots.push(s),
-    onDelta: (d) => deltas.push(d),
-    onReconnecting,
-  });
+  vi.useFakeTimers();
+  try {
+    subscribeTask('t1', {
+      onSnapshot: (s) => snapshots.push(s),
+      onDelta: (d) => deltas.push(d),
+      onReconnecting,
+    });
 
-  expect(ports).toHaveLength(1);
-  expect(ports[0]!.postMessage).toHaveBeenCalledWith({ type: 'subscribe-task', id: 't1' });
+    expect(ports).toHaveLength(1);
+    expect(ports[0]!.postMessage).toHaveBeenCalledWith({ type: 'subscribe-task', id: 't1' });
 
-  ports[0]!.emitMessage({
-    type: 'TASK_SNAPSHOT',
-    taskId: 't1',
-    snapshot: { status: 'running', total: 1, completed: 0, results: {}, failed: [] },
-  });
-  expect(snapshots).toHaveLength(1);
+    ports[0]!.emitMessage({
+      type: 'TASK_SNAPSHOT',
+      taskId: 't1',
+      snapshot: { status: 'running', total: 1, completed: 0, results: {}, failed: [] },
+    });
+    expect(snapshots).toHaveLength(1);
 
-  // Transient disconnect triggers bounded reconnect
-  ports[0]!.emitDisconnect();
-  expect(onReconnecting).toHaveBeenCalledOnce();
-  await vi.waitFor(() => expect(ports).toHaveLength(2), { timeout: 1500 });
-  expect(ports[1]!.postMessage).toHaveBeenCalledWith({ type: 'subscribe-task', id: 't1' });
+    // Transient disconnect triggers bounded reconnect
+    ports[0]!.emitDisconnect();
+    expect(onReconnecting).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ports).toHaveLength(2);
+    expect(ports[1]!.postMessage).toHaveBeenCalledWith({ type: 'subscribe-task', id: 't1' });
 
-  ports[1]!.emitMessage({
-    type: 'TASK_DELTA',
-    taskId: 't1',
-    status: 'completed',
-    total: 1,
-    completed: 1,
-    percent: 100,
-    results: { '0': '你好' },
-  });
-  expect(deltas).toHaveLength(1);
-  expect(ports[1]!.disconnect).toHaveBeenCalled();
+    ports[1]!.emitMessage({
+      type: 'TASK_DELTA',
+      taskId: 't1',
+      status: 'completed',
+      total: 1,
+      completed: 1,
+      percent: 100,
+      results: { '0': '你好' },
+    });
+    expect(deltas).toHaveLength(1);
+    expect(ports[1]!.disconnect).toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

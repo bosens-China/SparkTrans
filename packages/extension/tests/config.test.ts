@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
 import { changeSettings, requiredContextProfileSchema, settingsSchema } from '@/src/services/config';
 import { DEFAULT_TRANSLATION_PROMPT } from '@/src/shared/constants';
 
@@ -25,6 +26,8 @@ it('keeps older profiles, strips removed fields, and fills new settings with saf
   expect(settings).toMatchObject({
     translationPreference: DEFAULT_TRANSLATION_PROMPT,
     translateCodeBlocks: true,
+    bridgeUrl: BRIDGE_DEFAULTS.url,
+    chatgptWelcomeSeen: false,
     readerSettings: {
       fontSize: '16',
       width: '860',

@@ -12,7 +12,6 @@ import {
   signOutChatGPTAccount,
   startChatGPTAuth,
 } from '@/src/services/bridge';
-import { settingsSchema } from '@/src/services/config';
 import { connectionError } from '@/src/shared/errors';
 
 const servers: Array<ReturnType<typeof createServer>> = [];
@@ -22,12 +21,6 @@ afterEach(async () => {
 });
 
 describe('extension bridge integration', () => {
-  it('defaults bridgeUrl and chatgptWelcomeSeen safely when parsing legacy settings', () => {
-    const parsed = settingsSchema.parse({ profiles: [], activeProfileId: '' });
-    expect(parsed.bridgeUrl).toBe(BRIDGE_DEFAULTS.url);
-    expect(parsed.chatgptWelcomeSeen).toBe(false);
-  });
-
   it('maps SIWC structured errors and local bridge connection failures to Chinese messages', () => {
     expect(
       connectionError({

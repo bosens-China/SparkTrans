@@ -16,18 +16,24 @@ vi.mock('marked', () => ({
 import { openReader } from '@/src/dom/reader';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
+function setupDom(html = '<html><body></body></html>', width?: number): Document {
+  const dom = new JSDOM(html, { url: 'https://example.com' });
+  if (width !== undefined) Object.defineProperty(dom.window, 'innerWidth', { value: width, configurable: true });
+  const attach = dom.window.Element.prototype.attachShadow;
+  vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
+    return attach.call(this, { mode: 'open' });
+  });
+  return dom.window.document;
+}
+
 describe('reader controls', () => {
   it('switches between translation and original views, uses github-markdown-css & hljs styles, and can force a new translation', async () => {
-    const dom = new JSDOM('<html><body></body></html>', { url: 'https://example.com' });
-    const document = dom.window.document;
-    const attach = dom.window.Element.prototype.attachShadow;
-    vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
-      return attach.call(this, { mode: 'open' });
-    });
+    const document = setupDom();
     const sendMessage = vi.fn(async (message: { type: string }) =>
       message.type === 'start-task' ? { ok: true, id: 'task' } : null,
     );
@@ -125,12 +131,7 @@ describe('reader controls', () => {
   });
 
   it.each(['completed', 'failed', 'cancelled'])('shows the final article after a %s stream', async (status) => {
-    const dom = new JSDOM('<html><body></body></html>', { url: 'https://example.com' });
-    const document = dom.window.document;
-    const attach = dom.window.Element.prototype.attachShadow;
-    vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
-      return attach.call(this, { mode: 'open' });
-    });
+    const document = setupDom();
     let emitToReader: ((event: unknown) => void) | undefined;
     const sendMessage = vi.fn(async (message: { type: string }) =>
       message.type === 'start-task' ? { ok: true, id: 'task' } : null,
@@ -187,12 +188,7 @@ describe('reader controls', () => {
   });
 
   it('reconnects after a transient Port disconnect error', async () => {
-    const dom = new JSDOM('<html><body></body></html>', { url: 'https://example.com' });
-    const document = dom.window.document;
-    const attach = dom.window.Element.prototype.attachShadow;
-    vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
-      return attach.call(this, { mode: 'open' });
-    });
+    const document = setupDom();
     let attempts = 0;
     vi.stubGlobal('browser', {
       runtime: {
@@ -227,21 +223,23 @@ describe('reader controls', () => {
         }),
       },
     });
-    await openReader(document, 'Title', 'Original');
-    const shadow = document.documentElement.lastElementChild!.shadowRoot!;
-    await vi.waitFor(() => expect(shadow.textContent).toContain('连接中断，正在重试…'));
-    await vi.waitFor(() => expect(shadow.querySelector('article')?.textContent).toBe('你好'), { timeout: 2500 });
-    (shadow.querySelector('button[aria-label="关闭"]') as HTMLButtonElement).click();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await openReader(document, 'Title', 'Original');
+      const shadow = document.documentElement.lastElementChild!.shadowRoot!;
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(shadow.textContent).toContain('连接中断，正在重试…');
+      await vi.advanceTimersByTimeAsync(1000);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      expect(shadow.querySelector('article')?.textContent).toBe('你好');
+      (shadow.querySelector('button[aria-label="关闭"]') as HTMLButtonElement).click();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('places the article before the right-hand TOC and switches to a tablet drawer on narrow screens', async () => {
-    const dom = new JSDOM('<html><body><h1>Heading</h1></body></html>', { url: 'https://example.com' });
-    const document = dom.window.document;
-    Object.defineProperty(dom.window, 'innerWidth', { value: 820, configurable: true });
-    const attach = dom.window.Element.prototype.attachShadow;
-    vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
-      return attach.call(this, { mode: 'open' });
-    });
+    const document = setupDom('<html><body><h1>Heading</h1></body></html>', 820);
     vi.stubGlobal('browser', {
       runtime: {
         sendMessage: vi.fn(async (message: { type: string }) =>
@@ -307,12 +305,7 @@ describe('reader controls', () => {
   });
 
   it('does not cancel a running task when the reader is closed', async () => {
-    const dom = new JSDOM('<html><body></body></html>', { url: 'https://example.com' });
-    const document = dom.window.document;
-    const attach = dom.window.Element.prototype.attachShadow;
-    vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
-      return attach.call(this, { mode: 'open' });
-    });
+    const document = setupDom();
     const sendMessage = vi.fn(async (message: { type: string }) =>
       message.type === 'start-task' ? { ok: true, id: 'task' } : null,
     );
@@ -356,12 +349,7 @@ describe('reader controls', () => {
   });
 
   it('shows subtle cache status when translation comes from cache', async () => {
-    const dom = new JSDOM('<html><body></body></html>', { url: 'https://example.com' });
-    const document = dom.window.document;
-    const attach = dom.window.Element.prototype.attachShadow;
-    vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
-      return attach.call(this, { mode: 'open' });
-    });
+    const document = setupDom();
     vi.stubGlobal('browser', {
       runtime: {
         sendMessage: vi.fn(async () => ({ ok: true, id: 'cached-task' })),

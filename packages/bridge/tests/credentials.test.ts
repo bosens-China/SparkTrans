@@ -62,7 +62,10 @@ describe('CredentialStore', () => {
     expect(another).not.toBe(first);
   });
 
-  it.each(['{', '{"version":2,"accounts":[]}'])('preserves unreadable credential files', async (contents) => {
+  it.each([
+    ['truncated JSON', '{'],
+    ['unsupported version', '{"version":2,"accounts":[]}'],
+  ])('preserves unreadable credential files (%s)', async (_label, contents) => {
     const store = new CredentialStore(await makeTempDir());
     await writeFile(store.filePath, contents);
     await expect(store.getHostId()).rejects.toThrow();
