@@ -1,20 +1,7 @@
+import pino from 'pino';
+import pretty from 'pino-pretty';
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
-
-const LEVEL_RANK: Record<LogLevel, number> = {
-  debug: 10,
-  info: 20,
-  warn: 30,
-  error: 40,
-};
-
-const LEVEL_COLOR: Record<LogLevel, string> = {
-  debug: '\x1b[90m',
-  info: '\x1b[36m',
-  warn: '\x1b[33m',
-  error: '\x1b[31m',
-};
-
-const RESET_COLOR = '\x1b[0m';
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|authorization|code_verifier|id_token_hint)/i;
 const SENSITIVE_URL_PARAM_PATTERN =
   /([?&](?:id_token_hint|access_token|refresh_token|code|code_verifier)=)([^&#\s]+)/gi;
@@ -67,32 +54,22 @@ export function createLogger(options: LoggerOptions = {}): Logger {
   const service = options.service ?? 'sparktrans-bridge';
   const minLevel = options.level ?? parseLevel(process.env.LOG_LEVEL);
   const useJson = options.json ?? (process.env.LOG_FORMAT === 'json' || process.env.NODE_ENV === 'production');
-
+  const config = {
+    level: minLevel,
+    base: { service },
+    messageKey: 'message',
+    timestamp: () => `,"timestamp":"${new Date().toISOString()}"`,
+    formatters: { level: (label: string) => ({ level: label }) },
+  };
+  const destination = (stream: NodeJS.WriteStream) =>
+    useJson
+      ? stream
+      : pretty({ destination: stream, messageKey: 'message', timestampKey: 'timestamp', singleLine: true });
+  const stdout = pino(config, destination(process.stdout));
+  const stderr = pino(config, destination(process.stderr));
   const log = (level: LogLevel, message: string, context?: Record<string, unknown>) => {
-    if (LEVEL_RANK[level] < LEVEL_RANK[minLevel]) return;
-    const timestamp = new Date().toISOString();
-    const safeMessage = redactSensitiveText(message);
-    const safeContext = context ? (sanitizeContext(context) as Record<string, unknown>) : undefined;
-
-    if (useJson) {
-      const entry = {
-        timestamp,
-        level,
-        service,
-        message: safeMessage,
-        ...(safeContext ?? {}),
-      };
-      const line = JSON.stringify(entry);
-      if (level === 'error' || level === 'warn') process.stderr.write(`${line}\n`);
-      else process.stdout.write(`${line}\n`);
-      return;
-    }
-
-    const color = LEVEL_COLOR[level];
-    const contextSuffix = safeContext ? ` ${JSON.stringify(safeContext)}` : '';
-    const line = `${timestamp} ${color}${level.toUpperCase().padEnd(5)}${RESET_COLOR} [${service}] ${safeMessage}${contextSuffix}`;
-    if (level === 'error' || level === 'warn') process.stderr.write(`${line}\n`);
-    else process.stdout.write(`${line}\n`);
+    const logger = level === 'warn' || level === 'error' ? stderr : stdout;
+    logger[level](context ? (sanitizeContext(context) as Record<string, unknown>) : {}, redactSensitiveText(message));
   };
 
   return {

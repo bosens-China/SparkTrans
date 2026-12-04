@@ -8,7 +8,17 @@ const pkgDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = resolve(pkgDir, 'dist');
 await mkdir(distDir, { recursive: true });
 
-const external = ['hono', 'hono/*', '@hono/node-server', 'jose', 'zod', '@opencode-ai/models', '@opencode-ai/models/*'];
+const external = [
+  'hono',
+  'hono/*',
+  '@hono/node-server',
+  'jose',
+  'zod',
+  'pino',
+  'pino-pretty',
+  '@opencode-ai/models',
+  '@opencode-ai/models/*',
+];
 
 await esbuild.build({
   entryPoints: [resolve(pkgDir, 'src/cli.ts')],
