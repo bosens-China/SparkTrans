@@ -100,13 +100,14 @@ describe('Bridge Hono App', () => {
         const encoder = new TextEncoder();
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(encoder.encode('data: {"type":"response.output_text.delta","delta":"你好"}\n\n'));
+            controller.enqueue(encoder.encode('data: {"type":"response.output_text.delta","delta":"你"}\n\n'));
+            controller.enqueue(encoder.encode('data: {"type":"response.output_text.delta","delta":"好"}\n\n'));
             controller.enqueue(
               encoder.encode(
                 'data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}}\n\n',
               ),
             );
-            controller.close();
+            // Leave the connection open after the terminal event.
           },
         });
         return new Response(stream, {
@@ -159,6 +160,7 @@ describe('Bridge Hono App', () => {
     const sseBody = await streamRes.text();
     expect(sseBody).toContain('"object":"chat.completion.chunk"');
     expect(sseBody).toContain('"content":"你好"');
+    expect(sseBody).not.toContain('"content":"你"');
     expect(sseBody).toContain('"prompt_tokens":10');
     expect(sseBody).toContain('data: [DONE]');
 

@@ -13,6 +13,9 @@ import {
   ResponsesStreamError,
 } from './responses-adapter';
 
+const deltaFlushIntervalMs = 50;
+const deltaFlushChars = 256;
+
 export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typeof fetch, logger: Logger) {
   return new Hono().post('/chat/completions', async (c) => {
     const rawBody = await c.req.json().catch(() => null);
@@ -33,6 +36,8 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
     const requestBody = chatRequestToResponsesBody(parsed.data);
     let { accessToken, account } = await auth.ensureValidAccessToken(undefined, false);
 
+    const downstream = new AbortController();
+    const signal = AbortSignal.any([c.req.raw.signal, downstream.signal]);
     const callUpstream = (token: string) =>
       fetchImpl(`${SIWC_RESOURCE}/responses`, {
         method: 'POST',
@@ -42,7 +47,7 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
           Accept: 'text/event-stream',
         },
         body: JSON.stringify(requestBody),
-        signal: c.req.raw.signal,
+        signal,
       });
 
     let upstream = await callUpstream(accessToken);
@@ -95,9 +100,18 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
 
     const encoder = new TextEncoder();
     const upstreamBody = upstream.body;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
     const sseStream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const enqueue = (text: string) => controller.enqueue(encoder.encode(text));
+        let pendingText = '';
+        const flush = () => {
+          clearTimeout(flushTimer);
+          flushTimer = undefined;
+          if (!pendingText || downstream.signal.aborted) return;
+          enqueue(createChatCompletionChunkSse({ id: completionId, created, model, deltaContent: pendingText }));
+          pendingText = '';
+        };
         enqueue(
           createChatCompletionChunkSse({
             id: completionId,
@@ -111,17 +125,14 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
         try {
           const result = await parseResponsesSseStream(upstreamBody, {
             onDelta: (delta) => {
-              enqueue(
-                createChatCompletionChunkSse({
-                  id: completionId,
-                  created,
-                  model,
-                  deltaContent: delta,
-                  finishReason: null,
-                }),
-              );
+              if (downstream.signal.aborted) return;
+              pendingText += delta;
+              if (pendingText.length >= deltaFlushChars) flush();
+              else flushTimer ??= setTimeout(flush, deltaFlushIntervalMs);
             },
           });
+          if (downstream.signal.aborted) return;
+          flush();
           enqueue(
             createChatCompletionChunkSse({
               id: completionId,
@@ -134,6 +145,8 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
           enqueue('data: [DONE]\n\n');
           controller.close();
         } catch (error) {
+          if (downstream.signal.aborted) return;
+          flush();
           const streamErr =
             error instanceof ResponsesStreamError
               ? {
@@ -151,6 +164,10 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
           enqueue(`data: ${JSON.stringify({ error: streamErr })}\n\n`);
           controller.close();
         }
+      },
+      cancel() {
+        clearTimeout(flushTimer);
+        downstream.abort();
       },
     });
 

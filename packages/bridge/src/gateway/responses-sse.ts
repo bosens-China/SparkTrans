@@ -136,30 +136,39 @@ export async function parseResponsesSseStream(
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let separatorIndex = findSseFrameSeparator(buffer);
-    while (separatorIndex !== -1) {
-      const { index, length } = separatorIndex;
-      const frame = buffer.slice(0, index);
-      buffer = buffer.slice(index + length);
-      processFrame(frame);
-      separatorIndex = findSseFrameSeparator(buffer);
+  let reachedEnd = false;
+  try {
+    while (!completed) {
+      const { done, value } = await reader.read();
+      if (done) {
+        reachedEnd = true;
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let separatorIndex = findSseFrameSeparator(buffer);
+      while (!completed && separatorIndex !== -1) {
+        const { index, length } = separatorIndex;
+        const frame = buffer.slice(0, index);
+        buffer = buffer.slice(index + length);
+        processFrame(frame);
+        separatorIndex = findSseFrameSeparator(buffer);
+      }
     }
-  }
 
-  buffer += decoder.decode();
-  if (buffer.trim()) {
-    processFrame(buffer);
-  }
+    if (reachedEnd) {
+      buffer += decoder.decode();
+      if (buffer.trim()) processFrame(buffer);
+    }
 
-  if (!completed) {
-    throw new ResponsesStreamError('incomplete_stream', '模型流式响应意外中断（未收到 response.completed）。', 502);
-  }
+    if (!completed) {
+      throw new ResponsesStreamError('incomplete_stream', '模型流式响应意外中断（未收到 response.completed）。', 502);
+    }
 
-  return { text, usage };
+    return { text, usage };
+  } finally {
+    if (!reachedEnd) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
 }
 
 function findSseFrameSeparator(buffer: string): { index: number; length: number } | -1 {
