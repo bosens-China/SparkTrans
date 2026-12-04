@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from '@/src/dom/clipboard';
 import { extractArticle } from '@/src/dom/extract';
 import { pageStatus, translatePage } from '@/src/dom/in-place';
 import { openReader } from '@/src/dom/reader';
@@ -21,32 +22,6 @@ function notifyPage(message: string, tone: 'success' | 'error' = 'error') {
   setTimeout(() => host.remove(), tone === 'success' ? TIMINGS.toastDurationMs : TIMINGS.statusDismissMs);
 }
 
-async function copyTextToClipboard(doc: Document, text: string): Promise<void> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return;
-    } catch {
-      /* Fallback to execCommand on pages without async clipboard permission (e.g. non-HTTPS). */
-    }
-  }
-  const textarea = doc.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-  const container = doc.body ?? doc.documentElement;
-  container.append(textarea);
-  try {
-    textarea.focus();
-    textarea.select();
-    if (!doc.execCommand?.('copy')) {
-      throw new Error('无法写入剪贴板，请检查页面权限。');
-    }
-  } finally {
-    textarea.remove();
-  }
-}
-
 export default defineUnlistedScript(() => {
   const scope = globalThis as typeof globalThis & { __sparkTransListener?: boolean };
   if (scope.__sparkTransListener) return;
@@ -55,6 +30,14 @@ export default defineUnlistedScript(() => {
   listenForMessage((message) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return;
     if (message.type === 'page-status') return Promise.resolve({ ok: true, status: pageStatus(document) });
+
+    if (
+      document.readyState !== 'complete' &&
+      ['one-click-translate', 'one-click-force', 'immersive-translate', 'extract-markdown'].includes(
+        String(message.type),
+      )
+    )
+      return Promise.resolve({ ok: false, reason: 'page-loading' });
 
     if (message.type === 'one-click-translate' || message.type === 'one-click-force') {
       return (async () => {

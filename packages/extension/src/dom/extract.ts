@@ -1,6 +1,6 @@
-import { Readability } from '@mozilla/readability';
 import { htmlToMarkdown } from '@mdream/js';
-import { DOM_TRANSLATION } from '@/src/shared/constants';
+import { clean } from '@mdream/js/clean';
+import { withMinimalPreset } from '@mdream/js/preset/minimal';
 
 export interface ExtractedArticle {
   title: string;
@@ -8,52 +8,117 @@ export interface ExtractedArticle {
   fallback: boolean;
 }
 
-function preserveMath(document: Document): void {
-  for (const script of document.querySelectorAll('script[type^="math/tex"]')) {
-    const tex = script.textContent?.trim();
-    if (!tex) continue;
-    const block = script.getAttribute('type')?.includes('mode=display');
-    script.replaceWith(document.createTextNode(block ? `\n\n$$\n${tex}\n$$\n\n` : `$${tex}$`));
+interface MathPlaceholder {
+  tex: string;
+  display: boolean;
+}
+
+function extractMathNode(element: Element): MathPlaceholder | null {
+  if (element.matches('script[type^="math/tex" i]')) {
+    if (element.matches('[hidden],[aria-hidden="true" i]')) return null;
+    const tex = element.textContent?.trim();
+    if (!tex) return null;
+    const type = element.getAttribute('type') ?? '';
+    return { tex, display: /mode=display/i.test(type) };
   }
-  for (const annotation of document.querySelectorAll('annotation[encoding="application/x-tex"]')) {
-    const tex = annotation.textContent?.trim();
-    const element = annotation.closest('.katex-display') ?? annotation.closest('.katex, mjx-container, math');
-    if (!tex || !element || !element.isConnected) continue;
-    const block = element.matches('.katex-display,[display="block"],[display="true"]');
-    element.replaceWith(document.createTextNode(block ? `\n\n$$\n${tex}\n$$\n\n` : `$${tex}$`));
+  if (!element.matches('.katex-display, .katex, mjx-container, math')) return null;
+  const texNode = element.querySelector('annotation[encoding*="tex" i], script[type^="math/tex" i]');
+  const tex = texNode?.textContent?.trim();
+  if (!tex) return null;
+  const display =
+    element.matches('.katex-display, mjx-container[display="true" i], math[display="block" i]') ||
+    Boolean(element.querySelector('math[display="block" i], script[type*="mode=display" i]'));
+  return { tex, display };
+}
+
+function visibleBody(document: Document): { root: HTMLElement; mathPlaceholders: Map<string, MathPlaceholder> } {
+  const copy = document.implementation.createHTMLDocument();
+  const mathPlaceholders = new Map<string, MathPlaceholder>();
+  const styleOf = (element: Element) => document.defaultView?.getComputedStyle(element);
+  const hidesSubtree = (element: Element, style: CSSStyleDeclaration | undefined) =>
+    element.matches('[hidden],[aria-hidden="true" i],script,style,noscript,template,textarea,input,select') ||
+    style?.display === 'none' ||
+    style?.contentVisibility === 'hidden' ||
+    style?.opacity === '0';
+
+  function appendVisible(element: Element, parent: Element) {
+    const style = styleOf(element);
+    if (element.matches('script[type^="math/tex" i]')) {
+      const math = extractMathNode(element);
+      if (math) {
+        const token = `SPARKMATH${mathPlaceholders.size}TOKEN`;
+        mathPlaceholders.set(token, math);
+        if (math.display) {
+          const block = copy.createElement('p');
+          block.textContent = token;
+          parent.append(block);
+        } else {
+          parent.append(copy.createTextNode(token));
+        }
+      }
+      return;
+    }
+    if (hidesSubtree(element, style)) return;
+    // Descendants can override inherited visibility, unlike display: none.
+    const visible = style?.visibility !== 'hidden' && style?.visibility !== 'collapse';
+    if (visible) {
+      const math = extractMathNode(element);
+      if (math) {
+        const token = `SPARKMATH${mathPlaceholders.size}TOKEN`;
+        mathPlaceholders.set(token, math);
+        if (math.display) {
+          const block = copy.createElement('p');
+          block.textContent = token;
+          parent.append(block);
+        } else {
+          parent.append(copy.createTextNode(token));
+        }
+        return;
+      }
+    }
+    const container = visible ? copy.importNode(element, false) : parent;
+    if (visible) parent.append(container);
+    if (element.matches('details:not([open])')) {
+      const summary = element.querySelector(':scope > summary');
+      if (summary) appendVisible(summary, container);
+      return;
+    }
+    for (const child of element.childNodes) {
+      if (child.nodeType === 1) appendVisible(child as Element, container);
+      else if (visible && child.nodeType === 3) container.append(copy.createTextNode(child.nodeValue!));
+    }
   }
+
+  const root = copy.createElement('div');
+  if (document.body && !hidesSubtree(document.documentElement, styleOf(document.documentElement))) {
+    appendVisible(document.body, root);
+  }
+  return { root, mathPlaceholders };
+}
+
+function restoreMath(markdown: string, mathPlaceholders: Map<string, MathPlaceholder>): string {
+  let result = markdown;
+  for (const [token, { tex, display }] of mathPlaceholders) {
+    const replacement = display ? `\n\n$$\n${tex}\n$$\n\n` : `$${tex}$`;
+    result = result.replaceAll(token, () => replacement);
+  }
+  return result.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export function extractArticle(document: Document): ExtractedArticle {
-  const clone = document.cloneNode(true) as Document;
-  preserveMath(clone);
-  const fallbackHtml = clone.querySelector('main')?.innerHTML ?? clone.body?.innerHTML ?? '';
-  const article = new Readability(clone, { keepClasses: true }).parse();
-  const fallback = !article?.content;
-  const html = article?.content ?? fallbackHtml;
-  const container = document.createElement('div');
-  container.innerHTML = html;
-  container
-    .querySelectorAll(
-      `script, style, noscript, svg, video, iframe, [hidden], [aria-hidden="true"], [style*="display:none" i], [style*="display: none" i], [style*="visibility:hidden" i], [style*="visibility: hidden" i], ${DOM_TRANSLATION.adContainerSelector}`,
-    )
-    .forEach((node) => node.remove());
-  if (fallback && !document.querySelector('main'))
-    container.querySelectorAll('nav, aside, footer').forEach((node) => node.remove());
-  for (const node of container.querySelectorAll('a[href], img[src]')) {
-    const attr = node.tagName === 'A' ? 'href' : 'src';
-    const value = node.getAttribute(attr);
-    if (value) {
-      try {
-        node.setAttribute(attr, new URL(value, document.baseURI).href);
-      } catch {
-        /* Keep the original value. */
-      }
-    }
-  }
+  const { root: body, mathPlaceholders } = visibleBody(document);
+  const articles = body.querySelector('main') ? [] : [...body.querySelectorAll('article:not(article article)')];
+  const html = articles.length
+    ? `<main>${articles.map((article) => article.outerHTML).join('\n')}</main>`
+    : body.innerHTML;
+  const origin = document.baseURI || undefined;
+  const minimal = htmlToMarkdown(html, withMinimalPreset({ origin, clean: { ...clean(), emptyImages: false } })).trim();
+  const fallback = !minimal;
+  const rawMarkdown = minimal || htmlToMarkdown(body.innerHTML, { origin }).trim();
+  const markdown = mathPlaceholders.size ? restoreMath(rawMarkdown, mathPlaceholders) : rawMarkdown;
   return {
-    title: article?.title || document.title || '',
-    markdown: htmlToMarkdown(container.innerHTML),
+    title: document.title || '',
+    markdown,
     fallback,
   };
 }

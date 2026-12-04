@@ -16,7 +16,7 @@ it('sanitizes scripts, event handlers and dangerous URLs before rendering', asyn
     return attach.call(this, { mode: 'open' });
   });
   const unsafe =
-    '# Title\n\n<img src="x" onerror="window.pwned=1">\n\n[bad](javascript:alert(1))\n\n<script>window.pwned=1</script>';
+    '# Title\n\n<img src="x" onerror="window.pwned=1">\n\n[bad](javascript:alert(1))\n\n<script>window.pwned=1</script>\n\n$<img src=x onerror=window.pwned=1>$\n\n> [!NOTE]\n> <img src=x onerror=window.pwned=1>\n\nRef[^sec]\n\n[^sec]: <script>window.pwned=1</script>';
   vi.stubGlobal('browser', {
     runtime: {
       sendMessage: vi.fn(async (message: { type: string }) =>
@@ -53,7 +53,5 @@ it('sanitizes scripts, event handlers and dangerous URLs before rendering', asyn
   expect(shadow.querySelector('img')?.hasAttribute('onerror')).toBe(false);
   expect(shadow.querySelector('a')?.hasAttribute('href')).toBe(false);
   expect((dom.window as unknown as { pwned?: boolean }).pwned).toBeUndefined();
-  Array.from(shadow.querySelectorAll('button'))
-    .find((button) => button.textContent === '关闭')!
-    .click();
+  (shadow.querySelector('button[aria-label="关闭"]') as HTMLButtonElement).click();
 });

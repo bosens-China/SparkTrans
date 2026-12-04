@@ -1,0 +1,88 @@
+.reader-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 24px 28px;
+  background: rgba(12, 13, 16, 0.84);
+  backdrop-filter: blur(8px);
+}
+.lightbox-toolbar {
+  position: fixed;
+  top: 16px;
+  right: 20px;
+  z-index: 52;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(24, 25, 30, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f4f4f5;
+}
+.lightbox-btn,
+.lightbox-zoom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border-radius: 7px;
+  color: rgba(244, 244, 245, 0.86);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.lightbox-btn {
+  width: 30px;
+  padding: 0;
+}
+.lightbox-zoom {
+  min-width: 52px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.lightbox-btn:hover,
+.lightbox-zoom:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+.lightbox-stage {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.lightbox-img {
+  max-width: 92vw;
+  max-height: 82vh;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: none;
+  cursor: zoom-in;
+  transition: transform 0.15s ease;
+}
+.lightbox-img[data-zoomed='true'] {
+  cursor: grab;
+}
+.lightbox-img[data-dragging='true'] {
+  cursor: grabbing;
+  transition: none;
+}
+.lightbox-caption {
+  margin-top: 12px;
+  max-width: 720px;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(244, 244, 245, 0.82);
+}

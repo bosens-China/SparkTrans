@@ -1,28 +1,39 @@
-import DOMPurify from 'dompurify';
 import githubMarkdownDarkCss from 'github-markdown-css/github-markdown-dark.css?raw';
 import githubMarkdownLightCss from 'github-markdown-css/github-markdown-light.css?raw';
-import hljs from 'highlight.js/lib/common';
-import hljsLightCss from 'highlight.js/styles/github.min.css?raw';
 import hljsDarkCss from 'highlight.js/styles/github-dark.min.css?raw';
-import { marked } from 'marked';
+import hljsLightCss from 'highlight.js/styles/github.min.css?raw';
 import { progressText } from '@/src/core/translation-status';
 import type { ReaderSettings } from '@/src/services/config';
 import { READER_OPTIONS, TIMINGS } from '@/src/shared/constants';
 import { sendTaskControl, subscribeTask } from '@/src/shared/messages';
 import type { TaskDeltaEvent, TranslationProgress } from '@/src/shared/types';
 import { markdownUnits } from './markdown';
+import { createReaderLightbox, readerLightboxCss } from './reader-lightbox';
+import { renderReaderArticle } from './reader-markdown';
+import readerContentCss from './reader-content.css?raw';
+import {
+  createReaderShell,
+  defaultReaderSettings,
+  FONT_NAMES,
+  type ReaderView,
+  THEME_NAMES,
+  WIDTH_NAMES,
+} from './reader-ui';
 import readerShellCss from './reader.css?raw';
 
 let activeDismiss: (() => void) | undefined;
 
-type ReaderView = (typeof READER_OPTIONS.views)[number][0];
-
-const defaultReaderSettings: ReaderSettings = {
-  fontSize: '16',
-  width: '860',
-  defaultTocOpen: true,
-  theme: 'auto',
-};
+function mergeStreaming(
+  existing: Record<string, string> | undefined,
+  incoming: Record<string, string> | undefined,
+): Record<string, string> {
+  const merged = { ...existing };
+  if (!incoming) return merged;
+  for (const [id, text] of Object.entries(incoming)) {
+    if (!(id in merged) || text.length >= (merged[id]?.length ?? 0)) merged[id] = text;
+  }
+  return merged;
+}
 
 export async function openReader(
   document: Document,
@@ -46,133 +57,111 @@ export async function openReader(
   const shadow = host.attachShadow({ mode: 'closed' });
   const themeStyle = document.createElement('style');
   const shellStyle = document.createElement('style');
-  shellStyle.textContent = readerShellCss;
-
-  const overlay = document.createElement('div');
-  overlay.className = 'overlay';
-  const header = document.createElement('header');
-  const metaGroup = document.createElement('div');
-  metaGroup.className = 'header-meta';
-  const actionsGroup = document.createElement('div');
-  actionsGroup.className = 'header-actions';
-
-  const label = document.createElement('strong');
-  label.textContent = `${title} · ${document.location?.hostname ?? ''}`;
-  const status = document.createElement('span');
-  status.className = 'status-pill';
-  status.textContent = '翻译中…';
-  const progressBar = document.createElement('progress');
-  progressBar.max = 100;
-  progressBar.value = 0;
-  progressBar.setAttribute('aria-label', '翻译进度');
-  const cancel = document.createElement('button');
-  cancel.textContent = '取消翻译';
-  const close = document.createElement('button');
-  close.textContent = '关闭';
+  shellStyle.textContent = `${readerShellCss}\n${readerContentCss}\n${readerLightboxCss}`;
 
   let currentView: ReaderView = 'translation';
-  const viewSwitch = document.createElement('div');
-  viewSwitch.className = 'view-switch';
-  viewSwitch.setAttribute('role', 'group');
-  viewSwitch.setAttribute('aria-label', '阅读视图');
-  const viewButtons: HTMLButtonElement[] = [];
-  for (const [value, itemLabel] of READER_OPTIONS.views) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.dataset.view = value;
-    button.textContent = itemLabel;
-    button.setAttribute('aria-pressed', String(value === currentView));
-    button.classList.toggle('active', value === currentView);
-    viewButtons.push(button);
-    viewSwitch.append(button);
-  }
-
-  const force = document.createElement('button');
-  force.textContent = '重新翻译';
-  force.disabled = true;
-  const retry = document.createElement('button');
-  retry.textContent = '重试失败内容';
-  retry.hidden = true;
-
-  const fontSize = document.createElement('select');
-  fontSize.setAttribute('aria-label', '字号');
-  for (const [value, name] of READER_OPTIONS.fontSizes) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = name;
-    fontSize.append(option);
-  }
-  fontSize.value = readerSettings.fontSize;
-
-  const width = document.createElement('select');
-  width.setAttribute('aria-label', '阅读宽度');
-  for (const [value, name] of READER_OPTIONS.widths) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = name;
-    width.append(option);
-  }
-  width.value = readerSettings.width;
-
-  const theme = document.createElement('select');
-  theme.setAttribute('aria-label', '阅读主题');
-  for (const [value, name] of READER_OPTIONS.themes) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = name;
-    theme.append(option);
-  }
-  theme.value = readerSettings.theme ?? 'auto';
-
+  let currentTheme: ReaderSettings['theme'] = readerSettings.theme ?? 'auto';
   const mediaQuery = document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
   let appliedResolvedTheme: 'light' | 'dark' | undefined;
+
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  const showToast = (text: string, tone: 'success' | 'error' | 'info' = 'info') => {
+    if (toastTimer) clearTimeout(toastTimer);
+    ui.toast.textContent = text;
+    ui.toast.dataset.tone = tone;
+    ui.toast.hidden = false;
+    toastTimer = setTimeout(() => {
+      toastTimer = undefined;
+      if (!closed) ui.toast.hidden = true;
+    }, TIMINGS.toastDurationMs);
+  };
+
+  const ui = createReaderShell({
+    document,
+    title,
+    hostname: document.location?.hostname ?? '',
+    readerSettings,
+    onThemeSelect: (mode) => {
+      applyTheme(mode);
+      showToast(`已切换为${THEME_NAMES[mode] ?? mode}主题（仅本次生效）`, 'info');
+    },
+    onFontSizeSelect: (val) => {
+      ui.article.style.fontSize = `${val}px`;
+      showToast(`已切换正文字号：${FONT_NAMES[val] ?? val}（仅本次生效）`, 'info');
+    },
+    onWidthSelect: (val) => {
+      ui.article.style.maxWidth = `${val}px`;
+      showToast(`已切换版心宽度：${WIDTH_NAMES[val] ?? val}（仅本次生效）`, 'info');
+    },
+  });
+  const lightbox = createReaderLightbox(document, ui.overlay, ui.article);
+
   const applyTheme = (mode: ReaderSettings['theme']) => {
+    currentTheme = mode;
     const resolved: 'light' | 'dark' = mode === 'auto' ? (mediaQuery?.matches ? 'dark' : 'light') : mode;
-    overlay.dataset.theme = resolved;
+    ui.overlay.dataset.theme = resolved;
     if (resolved !== appliedResolvedTheme) {
       appliedResolvedTheme = resolved;
       themeStyle.textContent =
         resolved === 'dark' ? `${githubMarkdownDarkCss}\n${hljsDarkCss}` : `${githubMarkdownLightCss}\n${hljsLightCss}`;
     }
   };
-  applyTheme(theme.value as ReaderSettings['theme']);
+  applyTheme(currentTheme);
 
-  const article = document.createElement('article');
-  article.className = 'markdown-body';
-  article.style.fontSize = `${readerSettings.fontSize}px`;
-  article.style.maxWidth = `${readerSettings.width}px`;
-
-  const layout = document.createElement('div');
-  layout.className = 'layout';
-  const aside = document.createElement('aside');
-  const toc = document.createElement('details');
-  toc.open =
-    readerSettings.defaultTocOpen && (document.defaultView?.innerWidth ?? 1000) > READER_OPTIONS.narrowScreenBreakpoint;
-  const summary = document.createElement('summary');
-  summary.textContent = '目录';
-  const tocItems = document.createElement('nav');
-  toc.append(summary, tocItems);
-  aside.append(toc);
-  layout.append(aside, article);
-
-  metaGroup.append(label, status, progressBar, cancel);
-  actionsGroup.append(viewSwitch, theme, fontSize, width, force, retry, close);
-  header.append(metaGroup, actionsGroup);
-  overlay.append(header, layout);
-  shadow.append(themeStyle, shellStyle, overlay);
+  shadow.append(themeStyle, shellStyle, ui.overlay);
   document.documentElement.append(host);
 
-  fontSize.addEventListener('change', () => {
-    article.style.fontSize = `${fontSize.value}px`;
+  const isTabletWidth = () => (document.defaultView?.innerWidth ?? 1280) <= READER_OPTIONS.narrowScreenBreakpoint;
+  let isTablet = isTabletWidth();
+  let tocOpen = !isTablet && readerSettings.defaultTocOpen;
+  let hasHeadings = false;
+
+  const syncLayout = () => {
+    ui.overlay.dataset.layout = isTablet ? 'tablet' : 'desktop';
+    const visible = tocOpen && hasHeadings;
+    ui.aside.hidden = !visible;
+    ui.tocBackdrop.hidden = !(isTablet && visible);
+    ui.tocToggle.setAttribute('aria-pressed', String(tocOpen));
+    ui.tocToggle.dataset.tooltip = tocOpen ? '收起目录' : '展开目录';
+  };
+  const closeToc = () => {
+    tocOpen = false;
+    syncLayout();
+  };
+  const setPopoverOpen = (open: boolean) => {
+    ui.popover.hidden = !open;
+    ui.appearanceBtn.setAttribute('aria-expanded', String(open));
+  };
+  syncLayout();
+
+  const onResize = () => {
+    const nextTablet = isTabletWidth();
+    if (nextTablet === isTablet) return;
+    isTablet = nextTablet;
+    if (isTablet) tocOpen = false;
+    syncLayout();
+  };
+  document.defaultView?.addEventListener?.('resize', onResize);
+
+  ui.appearanceBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setPopoverOpen(ui.popover.hidden);
   });
-  width.addEventListener('change', () => {
-    article.style.maxWidth = `${width.value}px`;
+  ui.overlay.addEventListener('click', (event) => {
+    const target = event.target as Node | null;
+    if (!ui.popover.hidden && target && !ui.popover.contains(target) && !ui.appearanceBtn.contains(target)) {
+      setPopoverOpen(false);
+    }
   });
-  theme.addEventListener('change', () => {
-    applyTheme(theme.value as ReaderSettings['theme']);
+  ui.tocToggle.addEventListener('click', () => {
+    tocOpen = !tocOpen;
+    syncLayout();
   });
+  ui.tocClose.addEventListener('click', closeToc);
+  ui.tocBackdrop.addEventListener('click', closeToc);
+
   const onSystemThemeChange = () => {
-    if (theme.value === 'auto') applyTheme('auto');
+    if (currentTheme === 'auto') applyTheme('auto');
   };
   mediaQuery?.addEventListener?.('change', onSystemThemeChange);
 
@@ -182,9 +171,7 @@ export async function openReader(
   document.documentElement.style.overflow = 'hidden';
 
   let unsubscribeTask: (() => void) | undefined;
-  let statusFlashTimer: ReturnType<typeof setTimeout> | undefined;
   const codeCopyTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
-  let lastTaskStatus = '翻译中…';
   let translated = '';
   let taskRunning = true;
   let closed = false;
@@ -198,37 +185,27 @@ export async function openReader(
     failed: [],
   };
 
-  const setTaskStatus = (text: string) => {
-    if (statusFlashTimer) {
-      clearTimeout(statusFlashTimer);
-      statusFlashTimer = undefined;
-    }
-    lastTaskStatus = text;
-    status.textContent = text;
+  const setTaskStatus = (text: string, tone = '') => {
+    ui.status.textContent = text;
+    ui.status.hidden = !text;
+    if (tone) ui.status.dataset.tone = tone;
+    else delete ui.status.dataset.tone;
   };
-
-  const flashStatus = (text: string) => {
-    if (statusFlashTimer) clearTimeout(statusFlashTimer);
-    status.textContent = text;
-    statusFlashTimer = setTimeout(() => {
-      statusFlashTimer = undefined;
-      if (!closed) status.textContent = lastTaskStatus;
-    }, TIMINGS.toastDurationMs);
-  };
-
   const clearCodeCopyTimers = () => {
-    for (const copyTimer of codeCopyTimers.values()) clearTimeout(copyTimer);
+    for (const timer of codeCopyTimers.values()) clearTimeout(timer);
     codeCopyTimers.clear();
   };
 
   const dismiss = () => {
     if (closed) return;
     closed = true;
+    lightbox.close();
     unsubscribeTask?.();
     unsubscribeTask = undefined;
-    if (statusFlashTimer) clearTimeout(statusFlashTimer);
+    if (toastTimer) clearTimeout(toastTimer);
     clearCodeCopyTimers();
     document.removeEventListener('keydown', onKey);
+    document.defaultView?.removeEventListener?.('resize', onResize);
     mediaQuery?.removeEventListener?.('change', onSystemThemeChange);
     host.remove();
     document.documentElement.style.overflow = previousOverflow;
@@ -241,17 +218,22 @@ export async function openReader(
     if (activeDismiss === dismiss) activeDismiss = undefined;
   };
   activeDismiss = dismiss;
+
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') dismiss();
+    if (lightbox.handleKey(event)) return;
+    if (event.key !== 'Escape') return;
+    if (!ui.popover.hidden) setPopoverOpen(false);
+    else if (isTablet && tocOpen) closeToc();
+    else dismiss();
   };
-  close.addEventListener('click', dismiss);
+  ui.close.addEventListener('click', dismiss);
   document.addEventListener('keydown', onKey);
-  cancel.addEventListener('click', () => {
-    cancel.disabled = true;
+  ui.cancel.addEventListener('click', () => {
+    ui.cancel.disabled = true;
     setTaskStatus('正在取消…');
     void sendTaskControl('cancel-task', taskId).catch(() => {
-      flashStatus('取消请求发送失败');
-      cancel.disabled = false;
+      showToast('取消请求发送失败', 'error');
+      ui.cancel.disabled = false;
     });
   });
 
@@ -262,79 +244,41 @@ export async function openReader(
     if (key === lastRendered) return;
     lastRendered = key;
     clearCodeCopyTimers();
-
-    if (isWaitingForStream) {
-      const hint = document.createElement('p');
-      hint.className = 'loading-hint';
-      hint.textContent = '正在等待模型流式输出译文…';
-      article.replaceChildren(hint);
-      tocItems.replaceChildren();
-      return;
-    }
-
-    const html = await marked.parse(content);
-    if (lastRendered !== key || closed) return;
-    article.innerHTML = DOMPurify.sanitize(html);
-    for (const link of article.querySelectorAll('a')) {
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-    }
-    for (const code of article.querySelectorAll('pre code')) {
-      const plainCode = code.textContent ?? '';
-      code.textContent = plainCode;
-      hljs.highlightElement(code as HTMLElement);
-      const copyCode = document.createElement('button');
-      copyCode.className = 'code-copy';
-      copyCode.textContent = '复制代码';
-      copyCode.addEventListener('click', () => {
-        const prevTimer = codeCopyTimers.get(copyCode);
-        if (prevTimer) clearTimeout(prevTimer);
-        void navigator.clipboard
-          .writeText(code.textContent ?? '')
-          .then(() => {
-            copyCode.textContent = '已复制';
-          })
-          .catch(() => {
-            copyCode.textContent = '复制失败';
-          })
-          .finally(() => {
-            if (closed) return;
-            const resetTimer = setTimeout(() => {
-              codeCopyTimers.delete(copyCode);
-              if (!closed && copyCode.isConnected) copyCode.textContent = '复制代码';
-            }, TIMINGS.toastDurationMs);
-            codeCopyTimers.set(copyCode, resetTimer);
-          });
-      });
-      code.parentElement?.append(copyCode);
-    }
-
-    tocItems.replaceChildren();
-    for (const heading of article.querySelectorAll('h1,h2,h3')) {
-      const item = document.createElement('button');
-      item.textContent = heading.textContent;
-      item.style.paddingLeft = `${(Number(heading.tagName[1]) - 1) * 12}px`;
-      item.addEventListener('click', () => heading.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-      if (!tocItems.children.length) item.classList.add('active');
-      tocItems.append(item);
+    const count = await renderReaderArticle({
+      document,
+      article: ui.article,
+      tocItems: ui.tocItems,
+      content,
+      isWaitingForStream,
+      codeCopyTimers,
+      isStale: () => lastRendered !== key || closed,
+      onHeadingClick: () => {
+        if (isTablet) closeToc();
+      },
+      onNotify: (text, tone) => showToast(text, tone),
+    });
+    if (lastRendered === key && !closed) {
+      hasHeadings = count > 0;
+      syncLayout();
     }
   };
 
-  overlay.addEventListener('scroll', () => {
-    const headings = [...article.querySelectorAll('h1,h2,h3')];
+  ui.overlay.addEventListener('scroll', () => {
+    const headings = [...ui.article.querySelectorAll('h1,h2,h3')];
     let active = 0;
+    const threshold = ui.header.getBoundingClientRect().bottom + 30;
     headings.forEach((heading, index) => {
-      if (heading.getBoundingClientRect().top <= header.getBoundingClientRect().bottom + 30) active = index;
+      if (heading.getBoundingClientRect().top <= threshold) active = index;
     });
-    [...tocItems.children].forEach((item, index) => item.classList.toggle('active', index === active));
+    [...ui.tocItems.children].forEach((item, index) => item.classList.toggle('active', index === active));
   });
 
-  for (const button of viewButtons) {
+  for (const button of ui.viewButtons) {
     button.addEventListener('click', () => {
       const next = button.dataset.view as ReaderView;
       if (next === currentView) return;
       currentView = next;
-      for (const item of viewButtons) {
+      for (const item of ui.viewButtons) {
         const selected = item.dataset.view === currentView;
         item.setAttribute('aria-pressed', String(selected));
         item.classList.toggle('active', selected);
@@ -343,20 +287,6 @@ export async function openReader(
     });
   }
 
-  const mergeStreaming = (
-    existing: Record<string, string> | undefined,
-    incoming: Record<string, string> | undefined,
-  ): Record<string, string> => {
-    const merged = { ...existing };
-    if (!incoming) return merged;
-    for (const [id, text] of Object.entries(incoming)) {
-      if (!(id in merged) || text.length >= (merged[id]?.length ?? 0)) {
-        merged[id] = text;
-      }
-    }
-    return merged;
-  };
-
   const applyProgress = (progress: TranslationProgress) => {
     if (closed) return;
     const running = progress.status === 'running' || progress.status === 'pending';
@@ -364,19 +294,31 @@ export async function openReader(
     translated = running
       ? units.map((unit) => progress.results[unit.id] ?? progress.streaming?.[unit.id] ?? '').join('')
       : units.map((unit) => progress.results[unit.id] ?? unit.text).join('');
-    progressBar.max = 100;
-    progressBar.value = progress.percent ?? Math.round((progress.completed / Math.max(progress.total, 1)) * 100);
-    progressBar.hidden = !running;
-    cancel.hidden = !running;
-    setTaskStatus(progressText(progress));
+    const percent = progress.percent ?? Math.round((progress.completed / Math.max(progress.total, 1)) * 100);
+    ui.progressTrack.setAttribute('aria-valuenow', String(percent));
+    ui.progressFill.style.width = `${percent}%`;
+    ui.progressTrack.hidden = !running;
+    ui.cancel.hidden = !running;
+    const plainDone = progress.status === 'completed' && !progress.fromCache && !progress.error;
+    setTaskStatus(plainDone ? '' : progressText(progress), progress.fromCache ? 'subtle' : '');
     if (!running) {
       unsubscribeTask?.();
       unsubscribeTask = undefined;
-      cancel.disabled = true;
-      force.disabled = false;
-      retry.hidden = progress.status !== 'partial_failed' && progress.status !== 'failed';
+      ui.cancel.disabled = true;
+      ui.force.disabled = false;
+      ui.retry.hidden = progress.status !== 'partial_failed' && progress.status !== 'failed';
     }
     void render();
+  };
+
+  const stopOnUnavailable = (message: string) => {
+    unsubscribeTask?.();
+    unsubscribeTask = undefined;
+    setTaskStatus(message);
+    ui.cancel.hidden = true;
+    ui.cancel.disabled = true;
+    ui.progressTrack.hidden = true;
+    ui.force.disabled = false;
   };
 
   const connectStream = () => {
@@ -409,91 +351,60 @@ export async function openReader(
         };
         applyProgress(currentProgress);
       },
-      onMissing() {
-        unsubscribeTask?.();
-        unsubscribeTask = undefined;
-        setTaskStatus('任务已中断，请重新翻译。');
-        cancel.hidden = true;
-        cancel.disabled = true;
-        force.disabled = false;
-      },
-      onReconnecting() {
-        setTaskStatus('连接中断，正在重试…');
-      },
-      onError() {
-        unsubscribeTask?.();
-        unsubscribeTask = undefined;
-        setTaskStatus('任务状态不可用。');
-        cancel.hidden = true;
-        cancel.disabled = true;
-        force.disabled = false;
-      },
+      onMissing: () => stopOnUnavailable('任务已中断，请重新翻译。'),
+      onReconnecting: () => setTaskStatus('连接中断，正在重试…'),
+      onError: () => stopOnUnavailable('任务状态不可用。'),
     });
   };
 
-  force.addEventListener(
-    'click',
-    () =>
-      void (async () => {
-        force.disabled = true;
-        setTaskStatus('正在重新翻译…');
-        try {
-          const next = await browser.runtime.sendMessage({
-            type: 'start-task',
-            mode: 'immersive',
-            units,
-            force: true,
-            meta,
-          });
-          if (!next?.ok || !next.id) throw new Error(next?.error ?? '无法重新翻译。');
-          if (closed) return;
-          taskId = next.id as string;
-          currentProgress = {
-            status: 'pending',
-            total: 0,
-            completed: 0,
-            results: {},
-            streaming: {},
-            failed: [],
-          };
-          cancel.hidden = false;
-          cancel.disabled = false;
-          retry.hidden = true;
-          connectStream();
-        } catch (error) {
-          setTaskStatus(error instanceof Error ? error.message : '无法重新翻译。');
-          force.disabled = false;
-        }
-      })(),
-  );
-  retry.addEventListener(
-    'click',
-    () =>
-      void (async () => {
-        retry.disabled = true;
-        setTaskStatus('正在重试失败内容…');
-        try {
-          const result = await browser.runtime.sendMessage({ type: 'retry-task', id: taskId });
-          if (!result?.ok) throw new Error(result?.error ?? '无法重试。');
-          currentProgress = {
-            ...currentProgress,
-            status: 'running',
-            streaming: {},
-            failed: [],
-            error: undefined,
-          };
-          retry.hidden = true;
-          force.disabled = true;
-          cancel.hidden = false;
-          cancel.disabled = false;
-          connectStream();
-        } catch (error) {
-          setTaskStatus(error instanceof Error ? error.message : '无法重试。');
-        } finally {
-          retry.disabled = false;
-        }
-      })(),
-  );
+  const beginTaskStream = () => {
+    ui.cancel.hidden = false;
+    ui.cancel.disabled = false;
+    ui.progressTrack.hidden = false;
+    ui.retry.hidden = true;
+    connectStream();
+  };
+
+  ui.force.addEventListener('click', () => {
+    void (async () => {
+      ui.force.disabled = true;
+      setTaskStatus('正在重新翻译…');
+      try {
+        const next = await browser.runtime.sendMessage({
+          type: 'start-task',
+          mode: 'immersive',
+          units,
+          force: true,
+          meta,
+        });
+        if (!next?.ok || !next.id) throw new Error(next?.error ?? '无法重新翻译。');
+        if (closed) return;
+        taskId = next.id as string;
+        currentProgress = { status: 'pending', total: 0, completed: 0, results: {}, streaming: {}, failed: [] };
+        beginTaskStream();
+      } catch (error) {
+        setTaskStatus(error instanceof Error ? error.message : '无法重新翻译。');
+        ui.force.disabled = false;
+      }
+    })();
+  });
+  ui.retry.addEventListener('click', () => {
+    void (async () => {
+      ui.retry.disabled = true;
+      setTaskStatus('正在重试失败内容…');
+      try {
+        const result = await browser.runtime.sendMessage({ type: 'retry-task', id: taskId });
+        if (!result?.ok) throw new Error(result?.error ?? '无法重试。');
+        currentProgress = { ...currentProgress, status: 'running', streaming: {}, failed: [], error: undefined };
+        ui.force.disabled = true;
+        beginTaskStream();
+      } catch (error) {
+        setTaskStatus(error instanceof Error ? error.message : '无法重试。');
+      } finally {
+        ui.retry.disabled = false;
+      }
+    })();
+  });
 
   connectStream();
 }
