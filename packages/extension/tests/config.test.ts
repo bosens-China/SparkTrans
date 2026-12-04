@@ -28,6 +28,7 @@ it('keeps older profiles, strips removed fields, and fills new settings with saf
       fontSize: '16',
       width: '860',
       defaultTocOpen: true,
+      theme: 'auto',
     },
   });
 });

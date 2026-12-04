@@ -4,12 +4,16 @@ export interface Unit {
   id: string;
   text: string;
   kind: 'text' | 'code';
+  lang?: string;
 }
 
 export interface TranslationProgress {
   status: 'pending' | 'running' | 'completed' | 'partial_failed' | 'failed' | 'cancelled';
   total: number;
   completed: number;
+  unitTotal?: number;
+  unitCompleted?: number;
+  percent?: number;
   results: Record<string, string>;
   streaming?: Record<string, string>;
   failed: string[];
@@ -22,6 +26,35 @@ export interface StateSnapshotEvent {
   type: 'STATE_SNAPSHOT';
   snapshot: TranslationProgress;
 }
+
+export interface TaskSnapshotEvent {
+  type: 'TASK_SNAPSHOT';
+  taskId: string;
+  snapshot: TranslationProgress;
+}
+
+export interface TaskDeltaEvent {
+  type: 'TASK_DELTA';
+  taskId: string;
+  status: TranslationProgress['status'];
+  total: number;
+  completed: number;
+  unitTotal?: number;
+  unitCompleted?: number;
+  percent?: number;
+  results?: Record<string, string>;
+  streaming?: Record<string, string>;
+  failed?: string[];
+  oversized?: string[];
+  error?: string;
+}
+
+export interface TaskMissingEvent {
+  type: 'TASK_MISSING';
+  taskId: string;
+}
+
+export type TaskPushEvent = TaskSnapshotEvent | TaskDeltaEvent | TaskMissingEvent;
 
 export interface UsageSummary {
   model: string;

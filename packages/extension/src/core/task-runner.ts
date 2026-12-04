@@ -1,9 +1,13 @@
-import { parseTranslations } from '@/src/dom/response';
+import { JsonlTranslationStream, parseTranslations } from '@/src/dom/response';
 import { LIMITS, TIMINGS } from '@/src/shared/constants';
-import type { TranslationMode, TranslationProgress, Unit } from '@/src/shared/types';
+import type { TaskDeltaEvent, TranslationMode, TranslationProgress, Unit } from '@/src/shared/types';
 import { partitionUnits } from './chunks';
 
-export type BatchTranslator = (units: Unit[], signal: AbortSignal, onText: (text: string) => void) => Promise<string>;
+export type BatchTranslator = (
+  units: Unit[],
+  signal: AbortSignal,
+  onText: (text: string, delta?: string) => void,
+) => Promise<string>;
 
 function failure(error: unknown): { retry: boolean; fatal: boolean; message: string } {
   if (error instanceof Error && error.message.includes('代码结构'))
@@ -58,6 +62,7 @@ export async function runTranslation(
   timeoutSeconds: number = LIMITS.defaultRequestTimeout,
   mode: TranslationMode = 'one_click',
   articleUnits = units,
+  onDelta?: (delta: Omit<TaskDeltaEvent, 'type' | 'taskId'>) => void,
 ): Promise<TranslationProgress> {
   const { batches, oversized } = partitionUnits(units, maxLength, mode, articleUnits);
   const progress: TranslationProgress = {
@@ -69,6 +74,49 @@ export async function runTranslation(
     failed: oversized.map((unit) => unit.id),
     oversized: oversized.map((unit) => unit.id),
   };
+
+  const totalSourceChars = Math.max(
+    1,
+    units.reduce((sum, u) => sum + u.text.length, 0),
+  );
+  const batchSourceChars = batches.map((batch) =>
+    Math.max(
+      1,
+      batch.reduce((sum, u) => sum + u.text.length, 0),
+    ),
+  );
+  const completedBatchChars = new Set<number>();
+  const streamingBatchChars = new Map<number, number>();
+  const batchHighWater = new Map<number, number>();
+  let maxPercent = 0;
+
+  const syncMetrics = (finalizing = false) => {
+    if (mode === 'one_click') {
+      progress.unitTotal = units.length;
+      let estimatedUnits = 0;
+      for (const count of batchHighWater.values()) estimatedUnits += count;
+      progress.unitCompleted = Math.min(estimatedUnits, units.length);
+      const rawPercent = units.length ? Math.round((progress.unitCompleted / units.length) * 100) : 0;
+      const candidate = finalizing && progress.status === 'completed' ? 100 : Math.min(99, rawPercent);
+      maxPercent = Math.max(maxPercent, candidate);
+      progress.percent = maxPercent;
+    } else {
+      let estimated = 0;
+      for (const idx of completedBatchChars) {
+        estimated += batchSourceChars[idx] ?? 0;
+      }
+      for (const [idx, chars] of streamingBatchChars.entries()) {
+        if (completedBatchChars.has(idx)) continue;
+        const batchChars = batchSourceChars[idx] ?? 1;
+        estimated += Math.min(0.95, chars / Math.max(1, batchChars * 0.7)) * batchChars;
+      }
+      const rawPercent = Math.round((estimated / totalSourceChars) * 100);
+      const candidate = finalizing && progress.status === 'completed' ? 100 : Math.min(99, rawPercent);
+      maxPercent = Math.max(maxPercent, candidate);
+      progress.percent = maxPercent;
+    }
+  };
+
   const report = () =>
     update({
       ...progress,
@@ -76,6 +124,8 @@ export async function runTranslation(
       streaming: { ...progress.streaming },
       failed: [...progress.failed],
     });
+
+  syncMetrics();
   report();
   let next = 0;
   let fatal = false;
@@ -84,19 +134,61 @@ export async function runTranslation(
       const batchIndex = next++;
       const batch = batches[batchIndex];
       if (!batch) break;
+      const unitIndexInBatch = new Map(batch.map((unit, index) => [unit.id, index]));
       let finished = false;
       for (let attempt = 0; attempt < TIMINGS.maxRetryAttempts && !signal.aborted; attempt++) {
         const timeout = AbortSignal.timeout(timeoutSeconds * 1000);
+        const stream = mode === 'one_click' ? new JsonlTranslationStream(batch) : null;
+        let lastImmersiveEmitAt = 0;
+        for (const unit of batch) delete progress.streaming![unit.id];
+        streamingBatchChars.delete(batchIndex);
         try {
-          const response = await translate(batch, AbortSignal.any([signal, timeout]), (text) => {
-            for (const unit of batch) delete progress.streaming![unit.id];
+          const response = await translate(batch, AbortSignal.any([signal, timeout]), (text, delta) => {
             if (mode === 'immersive') {
               progress.streaming![batch[0]!.id] = text;
               for (const unit of batch.slice(1)) progress.streaming![unit.id] = '';
+              streamingBatchChars.set(batchIndex, text.length);
+              syncMetrics();
+              report();
+              const now = Date.now();
+              const chunkHasNewline = (delta ?? text).includes('\n');
+              if (chunkHasNewline || now - lastImmersiveEmitAt >= TIMINGS.immersiveDeltaThrottleMs) {
+                lastImmersiveEmitAt = now;
+                const streamingDelta: Record<string, string> = { [batch[0]!.id]: text };
+                for (const unit of batch.slice(1)) streamingDelta[unit.id] = '';
+                onDelta?.({
+                  status: progress.status,
+                  total: progress.total,
+                  completed: progress.completed,
+                  percent: progress.percent,
+                  streaming: streamingDelta,
+                });
+              }
+            } else {
+              const matched = delta !== undefined ? stream!.pushDelta(delta) : stream!.pushCumulative(text);
+              if (!matched.length) return;
+              const streamingDelta: Record<string, string> = {};
+              for (const item of matched) {
+                progress.streaming![item.id] = item.translation;
+                streamingDelta[item.id] = item.translation;
+                const pos = (unitIndexInBatch.get(item.id) ?? 0) + 1;
+                batchHighWater.set(batchIndex, Math.max(batchHighWater.get(batchIndex) ?? 0, pos));
+              }
+              syncMetrics();
+              report();
+              onDelta?.({
+                status: progress.status,
+                total: progress.total,
+                completed: progress.completed,
+                unitTotal: progress.unitTotal,
+                unitCompleted: progress.unitCompleted,
+                percent: progress.percent,
+                streaming: streamingDelta,
+              });
             }
-            report();
           });
           if (signal.aborted) break;
+          const deltaResults: Record<string, string> = {};
           if (mode === 'immersive') {
             const hasNextBatch = batch.at(-1)?.id !== articleUnits.at(-1)?.id;
             const normalized =
@@ -106,12 +198,34 @@ export async function runTranslation(
                   : `${response}\n\n`
                 : response;
             progress.results[batch[0]!.id] = normalized;
-            for (const unit of batch.slice(1)) progress.results[unit.id] = '';
+            deltaResults[batch[0]!.id] = normalized;
+            for (const unit of batch.slice(1)) {
+              progress.results[unit.id] = '';
+              deltaResults[unit.id] = '';
+            }
           } else {
-            for (const [id, value] of parseTranslations(response, batch)) progress.results[id] = value;
+            for (const [id, value] of parseTranslations(response, batch)) {
+              progress.results[id] = value;
+              deltaResults[id] = value;
+            }
           }
+          completedBatchChars.add(batchIndex);
+          batchHighWater.set(batchIndex, batch.length);
+          streamingBatchChars.delete(batchIndex);
+          for (const unit of batch) delete progress.streaming![unit.id];
           progress.completed++;
           finished = true;
+          syncMetrics();
+          report();
+          onDelta?.({
+            status: progress.status,
+            total: progress.total,
+            completed: progress.completed,
+            unitTotal: progress.unitTotal,
+            unitCompleted: progress.unitCompleted,
+            percent: progress.percent,
+            results: deltaResults,
+          });
           break;
         } catch (error) {
           if (signal.aborted) break;
@@ -122,9 +236,26 @@ export async function runTranslation(
           await delay(TIMINGS.retryBaseDelayMs * 2 ** attempt, signal);
         }
       }
-      for (const unit of batch) delete progress.streaming![unit.id];
-      if (!finished && !signal.aborted) progress.failed.push(...batch.map((unit) => unit.id));
-      report();
+      if (!finished) {
+        streamingBatchChars.delete(batchIndex);
+        for (const unit of batch) delete progress.streaming![unit.id];
+        const failedIds = signal.aborted ? [] : batch.map((unit) => unit.id);
+        if (failedIds.length) progress.failed.push(...failedIds);
+        syncMetrics();
+        report();
+        if (failedIds.length) {
+          onDelta?.({
+            status: progress.status,
+            total: progress.total,
+            completed: progress.completed,
+            unitTotal: progress.unitTotal,
+            unitCompleted: progress.unitCompleted,
+            percent: progress.percent,
+            failed: failedIds,
+            error: progress.error,
+          });
+        }
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(maxConcurrency, batches.length) }, worker));
@@ -137,6 +268,7 @@ export async function runTranslation(
         ? 'partial_failed'
         : 'completed';
   if (progress.status === 'completed') delete progress.error;
+  syncMetrics(true);
   report();
   return progress;
 }

@@ -43,6 +43,7 @@ export const readerSettingsSchema = z.object({
   fontSize: z.enum(['14', '16', '19']).default('16'),
   width: z.enum(['640', '860', '1100']).default('860'),
   defaultTocOpen: z.boolean().default(true),
+  theme: z.enum(['auto', 'light', 'dark']).default('auto'),
 });
 
 export type ReaderSettings = z.infer<typeof readerSettingsSchema>;
@@ -56,6 +57,7 @@ export const settingsSchema = z.object({
     fontSize: '16',
     width: '860',
     defaultTocOpen: true,
+    theme: 'auto',
   }),
   bridgeUrl: z
     .url()
@@ -84,6 +86,7 @@ export const defaults: Settings = {
     fontSize: '16',
     width: '860',
     defaultTocOpen: true,
+    theme: 'auto',
   },
   bridgeUrl: BRIDGE_DEFAULTS.url,
   chatgptWelcomeSeen: false,

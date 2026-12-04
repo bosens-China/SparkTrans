@@ -45,7 +45,7 @@ export async function translateBatch(
   userPrompt: string,
   units: Unit[],
   signal: AbortSignal,
-  onText?: (text: string) => void,
+  onText?: (text: string, delta: string) => void,
   onUsage?: (usage: UsageSummary) => void,
 ): Promise<string> {
   const messages = translationMessages(mode, userPrompt, units);
@@ -62,7 +62,7 @@ export async function translateBatch(
         if (typeof chunk.content !== 'string') throw new Error('模型返回了不支持的内容格式。');
         content += chunk.content;
         if (chunk.usage_metadata) usage = chunk.usage_metadata;
-        onText?.(content);
+        onText?.(content, chunk.content);
       }
       completed = true;
       return content;

@@ -3,13 +3,24 @@ import { cacheKey, readCache, readCaches, writeCache, writeCaches } from '@/src/
 import { pairedProfile, readSettings, type Profile, type Settings } from '@/src/services/config';
 import { recordUsage } from '@/src/services/usage';
 import { LIMITS } from '@/src/shared/constants';
-import type { StateSnapshotEvent, TranslationProgress, UsageSummary } from '@/src/shared/types';
+import type {
+  StateSnapshotEvent,
+  TaskDeltaEvent,
+  TaskPushEvent,
+  TranslationProgress,
+  UsageSummary,
+} from '@/src/shared/types';
 import { inputBudget } from './budget';
 import { translateBatch } from './model';
 import { translationPrompt } from './prompt';
 import { runTranslation } from './task-runner';
 
-const unitSchema = z.object({ id: z.string(), text: z.string(), kind: z.enum(['text', 'code']) });
+const unitSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  kind: z.enum(['text', 'code']),
+  lang: z.string().optional(),
+});
 const metaSchema = z
   .object({
     domain: z.string().optional(),
@@ -41,6 +52,27 @@ type Task = {
 const tasks = new Map<string, Task>();
 const running = new Map<string, string>();
 const active = (task?: Task) => task?.progress.status === 'pending' || task?.progress.status === 'running';
+type TaskEventListener = (event: TaskPushEvent) => void;
+const listeners = new Set<TaskEventListener>();
+
+export function onTaskEvent(listener: TaskEventListener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function emitTaskEvent(event: TaskPushEvent): void {
+  for (const listener of listeners) listener(event);
+}
+
+function cloneProgress(progress: TranslationProgress): TranslationProgress {
+  return {
+    ...progress,
+    results: { ...progress.results },
+    ...(progress.streaming ? { streaming: { ...progress.streaming } } : {}),
+    failed: [...progress.failed],
+    ...(progress.oversized ? { oversized: [...progress.oversized] } : {}),
+  };
+}
 
 const terminalRetentionMs = 10 * 60 * 1000;
 
@@ -63,9 +95,44 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
   const budget = inputBudget(profile, input.mode, preference);
   const previous = { ...task.progress.results };
   const generation = ++task.generation;
+  const totalUnits = input.units.length;
+  const previousCount = Object.keys(previous).length;
+  let maxPercent = previousCount && totalUnits ? Math.min(99, Math.round((previousCount / totalUnits) * 100)) : 0;
+  const withUnitMetrics = (progress: TranslationProgress, results: Record<string, string>): TranslationProgress => {
+    if (input.mode !== 'one_click') {
+      if (typeof progress.percent !== 'number') return { ...progress, results };
+      const candidate = progress.status === 'completed' ? 100 : Math.min(99, progress.percent);
+      maxPercent = Math.max(maxPercent, candidate);
+      return { ...progress, percent: maxPercent, results };
+    }
+    const unitCompleted = Math.min(totalUnits, previousCount + (progress.unitCompleted ?? 0));
+    const rawPercent = totalUnits ? Math.round((unitCompleted / totalUnits) * 100) : 0;
+    const candidate = progress.status === 'completed' ? 100 : Math.min(99, rawPercent);
+    maxPercent = Math.max(maxPercent, candidate);
+    return {
+      ...progress,
+      unitTotal: totalUnits,
+      unitCompleted,
+      percent: maxPercent,
+      results,
+    };
+  };
   task.controller = new AbortController();
-  task.progress = { status: 'running', total: 0, completed: 0, results: previous, failed: [] };
+  task.progress =
+    input.mode === 'one_click'
+      ? {
+          status: 'running',
+          total: 0,
+          completed: 0,
+          unitTotal: totalUnits,
+          unitCompleted: previousCount,
+          percent: totalUnits ? Math.min(99, Math.round((previousCount / totalUnits) * 100)) : 0,
+          results: previous,
+          failed: [],
+        }
+      : { status: 'running', total: 0, completed: 0, percent: 0, results: previous, failed: [] };
   running.set(key, id);
+  emitTaskEvent({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: cloneProgress(task.progress) });
   void runTranslation(
     units,
     budget,
@@ -76,16 +143,29 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
     task.controller.signal,
     (progress) => {
       if (task.generation !== generation) return;
-      task.progress = {
+      const mergedResults = { ...previous, ...progress.results };
+      const clamped: TranslationProgress = {
         ...progress,
         status: progress.status === 'completed' ? 'running' : progress.status,
-        results: { ...previous, ...progress.results },
       };
+      task.progress = withUnitMetrics(clamped, mergedResults);
     },
     profile.maxConcurrency,
     profile.requestTimeout,
     input.mode,
     input.units,
+    (delta) => {
+      if (task.generation !== generation) return;
+      emitTaskEvent({
+        ...delta,
+        type: 'TASK_DELTA',
+        taskId: id,
+        status: task.progress.status,
+        percent: task.progress.percent,
+        unitTotal: task.progress.unitTotal,
+        unitCompleted: task.progress.unitCompleted,
+      } satisfies TaskDeltaEvent);
+    },
   )
     .then(async (progress) => {
       if (task.generation !== generation) return;
@@ -115,7 +195,10 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
       } catch {
         if (progress.status === 'completed') progress.error = '翻译完成，但无法保存缓存。';
       }
-      if (task.generation === generation) task.progress = { ...progress, results };
+      if (task.generation === generation) {
+        task.progress = withUnitMetrics(progress, results);
+        emitTaskEvent({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: cloneProgress(task.progress) });
+      }
     })
     .catch(() => {
       if (task.generation === generation) {
@@ -125,6 +208,7 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
           failed: units.filter((unit) => !(unit.id in task.progress.results)).map((unit) => unit.id),
           error: '翻译任务异常中断，请重试。',
         };
+        emitTaskEvent({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: cloneProgress(task.progress) });
       }
     })
     .finally(() => {
@@ -165,7 +249,11 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
   if (input.mode === 'one_click') {
     await Promise.all(
       normalized.map(async (unit) => {
-        unitKeys[unit.id] = await cacheKey(input.mode, { kind: unit.kind, text: unit.text }, prompt);
+        unitKeys[unit.id] = await cacheKey(
+          input.mode,
+          { kind: unit.kind, text: unit.text, lang: unit.kind === 'code' ? (unit.lang ?? null) : undefined },
+          prompt,
+        );
       }),
     );
     if (!input.force) {
@@ -222,6 +310,7 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
     setTimeout(() => {
       if (task.controller.signal.aborted) {
         task.progress = { ...task.progress, status: 'cancelled' };
+        emitTaskEvent({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: cloneProgress(task.progress) });
         if (running.get(key) === id) running.delete(key);
         expireTask(id, task);
         return;

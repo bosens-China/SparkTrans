@@ -1,5 +1,6 @@
 import { Readability } from '@mozilla/readability';
 import { htmlToMarkdown } from '@mdream/js';
+import { DOM_TRANSLATION } from '@/src/shared/constants';
 
 export interface ExtractedArticle {
   title: string;
@@ -34,7 +35,7 @@ export function extractArticle(document: Document): ExtractedArticle {
   container.innerHTML = html;
   container
     .querySelectorAll(
-      'script, style, noscript, svg, video, iframe, [hidden], [aria-hidden="true"], [style*="display:none" i], [style*="display: none" i], [style*="visibility:hidden" i], [style*="visibility: hidden" i]',
+      `script, style, noscript, svg, video, iframe, [hidden], [aria-hidden="true"], [style*="display:none" i], [style*="display: none" i], [style*="visibility:hidden" i], [style*="visibility: hidden" i], ${DOM_TRANSLATION.adContainerSelector}`,
     )
     .forEach((node) => node.remove());
   if (fallback && !document.querySelector('main'))

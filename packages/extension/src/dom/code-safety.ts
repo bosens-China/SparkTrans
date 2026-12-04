@@ -85,7 +85,7 @@ function splitFence(value: string): { outer: string; code: string; language: str
     : { outer: '', code: value, language: '' };
 }
 
-export function codeIsSafe(original: string, translated: string): boolean {
+export function codeIsSafe(original: string, translated: string, preferredLanguage?: string): boolean {
   const removeMarkers = (value: string) => value.replace(/⟦SPARK_NODE_\d+⟧/g, '');
   const from = splitFence(removeMarkers(original));
   const to = splitFence(removeMarkers(translated));
@@ -93,7 +93,11 @@ export function codeIsSafe(original: string, translated: string): boolean {
   if (from.code === to.code) return true;
   try {
     const detected =
-      from.language && hljs.getLanguage(from.language) ? from.language : hljs.highlightAuto(from.code).language;
+      from.language && hljs.getLanguage(from.language)
+        ? from.language
+        : preferredLanguage && hljs.getLanguage(preferredLanguage)
+          ? preferredLanguage
+          : hljs.highlightAuto(from.code).language;
     if (!detected) return false;
     return (
       structure(hljs.highlight(from.code, { language: detected }).value) ===

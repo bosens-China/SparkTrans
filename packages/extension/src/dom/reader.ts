@@ -1,18 +1,27 @@
 import DOMPurify from 'dompurify';
+import githubMarkdownDarkCss from 'github-markdown-css/github-markdown-dark.css?raw';
+import githubMarkdownLightCss from 'github-markdown-css/github-markdown-light.css?raw';
 import hljs from 'highlight.js/lib/common';
+import hljsLightCss from 'highlight.js/styles/github.min.css?raw';
+import hljsDarkCss from 'highlight.js/styles/github-dark.min.css?raw';
 import { marked } from 'marked';
 import { progressText } from '@/src/core/translation-status';
 import type { ReaderSettings } from '@/src/services/config';
 import { READER_OPTIONS, TIMINGS } from '@/src/shared/constants';
-import type { StateSnapshotEvent, TranslationProgress } from '@/src/shared/types';
+import { sendTaskControl, subscribeTask } from '@/src/shared/messages';
+import type { TaskDeltaEvent, TranslationProgress } from '@/src/shared/types';
 import { markdownUnits } from './markdown';
+import readerShellCss from './reader.css?raw';
 
 let activeDismiss: (() => void) | undefined;
+
+type ReaderView = (typeof READER_OPTIONS.views)[number][0];
 
 const defaultReaderSettings: ReaderSettings = {
   fontSize: '16',
   width: '860',
   defaultTocOpen: true,
+  theme: 'auto',
 };
 
 export async function openReader(
@@ -35,9 +44,9 @@ export async function openReader(
 
   const host = document.createElement('div');
   const shadow = host.attachShadow({ mode: 'closed' });
-  const style = document.createElement('style');
-  style.textContent =
-    ':host{all:initial}.overlay{position:fixed;inset:0;z-index:2147483647;background:#fafafa;color:#18181b;font:16px/1.75 system-ui,-apple-system,sans-serif;overflow:auto}header{position:sticky;top:0;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);padding:12px 24px;border-bottom:1px solid #e4e4e7;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;z-index:2}.header-meta,.header-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.header-meta{min-width:200px;flex:1}header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px;font-size:15px}.status-pill{font-size:12px;color:#52525b;background:#f4f4f5;padding:3px 10px;border-radius:999px}button,select{font:inherit;cursor:pointer}progress{width:88px;height:6px;accent-color:#18181b}.layout{display:flex;max-width:1400px;margin:auto}aside{position:sticky;top:88px;align-self:flex-start;width:230px;max-height:76vh;overflow:auto;padding:24px 12px}aside summary{font-size:12px;font-weight:600;color:#71717a;margin-bottom:8px;cursor:pointer}aside button{display:block;text-align:left;background:none;border:0;width:100%;font-size:13px;padding:4px 8px;border-radius:6px;color:#52525b}aside button:hover{background:#f4f4f5;color:#18181b}aside button.active{color:#18181b;font-weight:600;background:#e4e4e7}article{flex:1;min-width:0;max-width:860px;margin:auto;padding:28px 24px 64px;line-height:1.8}article h1,article h2,article h3{scroll-margin-top:140px;line-height:1.35}pre{position:relative;overflow:auto;background:#f4f4f5;padding:16px;border-radius:8px;white-space:pre-wrap}pre button{position:absolute;right:8px;top:8px;font-size:12px}img{max-width:100%;border-radius:6px}.hljs-keyword,.hljs-selector-tag{color:#9b2363}.hljs-string,.hljs-attr{color:#167244}.hljs-comment{color:#71717a}.hljs-number,.hljs-literal{color:#a15400}header button,header select,pre button{font:500 13px system-ui,sans-serif;border:1px solid #e4e4e7;border-radius:7px;padding:6px 10px;background:#fff;color:#18181b}header button:hover,pre button:hover{background:#f4f4f5}header button:disabled{opacity:.45;cursor:default}header select{max-width:160px}article table{border-collapse:collapse;display:block;overflow:auto}article th,article td{padding:8px 12px;border:1px solid #e4e4e7}@media(prefers-color-scheme:dark){.overlay{background:#09090b;color:#f4f4f5;color-scheme:dark}header{background:rgba(24,24,27,.94);border-color:#27272a}.status-pill{background:#27272a;color:#a1a1aa}progress{accent-color:#f4f4f5}aside button{color:#a1a1aa}aside button:hover{background:#18181b;color:#f4f4f5}aside button.active{background:#27272a;color:#f4f4f5}pre{background:#18181b}header button,header select,pre button{background:#18181b;color:#f4f4f5;border-color:#3f3f46}header button:hover,pre button:hover{background:#27272a}article th,article td{border-color:#27272a}}@media(max-width:800px){.layout{display:block}aside{position:static;width:auto;padding:12px 24px}}';
+  const themeStyle = document.createElement('style');
+  const shellStyle = document.createElement('style');
+  shellStyle.textContent = readerShellCss;
 
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
@@ -53,7 +62,7 @@ export async function openReader(
   status.className = 'status-pill';
   status.textContent = '翻译中…';
   const progressBar = document.createElement('progress');
-  progressBar.max = 1;
+  progressBar.max = 100;
   progressBar.value = 0;
   progressBar.setAttribute('aria-label', '翻译进度');
   const cancel = document.createElement('button');
@@ -61,22 +70,23 @@ export async function openReader(
   const close = document.createElement('button');
   close.textContent = '关闭';
 
-  const view = document.createElement('select');
-  view.setAttribute('aria-label', '阅读视图');
+  let currentView: ReaderView = 'translation';
+  const viewSwitch = document.createElement('div');
+  viewSwitch.className = 'view-switch';
+  viewSwitch.setAttribute('role', 'group');
+  viewSwitch.setAttribute('aria-label', '阅读视图');
+  const viewButtons: HTMLButtonElement[] = [];
   for (const [value, itemLabel] of READER_OPTIONS.views) {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = itemLabel;
-    view.append(option);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.view = value;
+    button.textContent = itemLabel;
+    button.setAttribute('aria-pressed', String(value === currentView));
+    button.classList.toggle('active', value === currentView);
+    viewButtons.push(button);
+    viewSwitch.append(button);
   }
-  view.value = 'translation';
 
-  const copy = document.createElement('button');
-  copy.textContent = '复制译文 MD';
-  copy.disabled = true;
-  const download = document.createElement('button');
-  download.textContent = '下载 .md';
-  download.disabled = true;
   const force = document.createElement('button');
   force.textContent = '重新翻译';
   force.disabled = true;
@@ -104,7 +114,31 @@ export async function openReader(
   }
   width.value = readerSettings.width;
 
+  const theme = document.createElement('select');
+  theme.setAttribute('aria-label', '阅读主题');
+  for (const [value, name] of READER_OPTIONS.themes) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = name;
+    theme.append(option);
+  }
+  theme.value = readerSettings.theme ?? 'auto';
+
+  const mediaQuery = document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
+  let appliedResolvedTheme: 'light' | 'dark' | undefined;
+  const applyTheme = (mode: ReaderSettings['theme']) => {
+    const resolved: 'light' | 'dark' = mode === 'auto' ? (mediaQuery?.matches ? 'dark' : 'light') : mode;
+    overlay.dataset.theme = resolved;
+    if (resolved !== appliedResolvedTheme) {
+      appliedResolvedTheme = resolved;
+      themeStyle.textContent =
+        resolved === 'dark' ? `${githubMarkdownDarkCss}\n${hljsDarkCss}` : `${githubMarkdownLightCss}\n${hljsLightCss}`;
+    }
+  };
+  applyTheme(theme.value as ReaderSettings['theme']);
+
   const article = document.createElement('article');
+  article.className = 'markdown-body';
   article.style.fontSize = `${readerSettings.fontSize}px`;
   article.style.maxWidth = `${readerSettings.width}px`;
 
@@ -122,10 +156,10 @@ export async function openReader(
   layout.append(aside, article);
 
   metaGroup.append(label, status, progressBar, cancel);
-  actionsGroup.append(view, fontSize, width, copy, download, force, retry, close);
+  actionsGroup.append(viewSwitch, theme, fontSize, width, force, retry, close);
   header.append(metaGroup, actionsGroup);
   overlay.append(header, layout);
-  shadow.append(style, overlay);
+  shadow.append(themeStyle, shellStyle, overlay);
   document.documentElement.append(host);
 
   fontSize.addEventListener('change', () => {
@@ -134,19 +168,35 @@ export async function openReader(
   width.addEventListener('change', () => {
     article.style.maxWidth = `${width.value}px`;
   });
+  theme.addEventListener('change', () => {
+    applyTheme(theme.value as ReaderSettings['theme']);
+  });
+  const onSystemThemeChange = () => {
+    if (theme.value === 'auto') applyTheme('auto');
+  };
+  mediaQuery?.addEventListener?.('change', onSystemThemeChange);
+
   const previousOverflow = document.documentElement.style.overflow;
   const scrollX = document.defaultView?.scrollX ?? 0;
   const scrollY = document.defaultView?.scrollY ?? 0;
   document.documentElement.style.overflow = 'hidden';
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribeTask: (() => void) | undefined;
   let statusFlashTimer: ReturnType<typeof setTimeout> | undefined;
   const codeCopyTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
   let lastTaskStatus = '翻译中…';
   let translated = '';
+  let taskRunning = true;
   let closed = false;
   let lastRendered = '';
-  let statusErrors = 0;
+  let currentProgress: TranslationProgress = {
+    status: 'pending',
+    total: 0,
+    completed: 0,
+    results: {},
+    streaming: {},
+    failed: [],
+  };
 
   const setTaskStatus = (text: string) => {
     if (statusFlashTimer) {
@@ -174,10 +224,12 @@ export async function openReader(
   const dismiss = () => {
     if (closed) return;
     closed = true;
-    if (timer) clearTimeout(timer);
+    unsubscribeTask?.();
+    unsubscribeTask = undefined;
     if (statusFlashTimer) clearTimeout(statusFlashTimer);
     clearCodeCopyTimers();
     document.removeEventListener('keydown', onKey);
+    mediaQuery?.removeEventListener?.('change', onSystemThemeChange);
     host.remove();
     document.documentElement.style.overflow = previousOverflow;
     if (
@@ -197,58 +249,66 @@ export async function openReader(
   cancel.addEventListener('click', () => {
     cancel.disabled = true;
     setTaskStatus('正在取消…');
-    void browser.runtime.sendMessage({ type: 'cancel-task', id: taskId }).catch(() => {
+    void sendTaskControl('cancel-task', taskId).catch(() => {
       flashStatus('取消请求发送失败');
       cancel.disabled = false;
     });
   });
 
   const render = async () => {
-    const key = `${view.value}\0${view.value === 'original' ? markdown : translated}`;
+    const content = currentView === 'original' ? markdown : translated;
+    const isWaitingForStream = currentView === 'translation' && !content.trim() && taskRunning;
+    const key = `${currentView}\0${isWaitingForStream ? '__waiting__' : content}`;
     if (key === lastRendered) return;
     lastRendered = key;
     clearCodeCopyTimers();
-    if (view.value === 'source') {
-      const pre = document.createElement('pre');
-      pre.textContent = translated;
-      article.replaceChildren(pre);
-    } else {
-      const html = await marked.parse(view.value === 'original' ? markdown : translated);
-      if (lastRendered !== key || closed) return;
-      article.innerHTML = DOMPurify.sanitize(html);
-      for (const link of article.querySelectorAll('a')) {
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-      }
-      for (const code of article.querySelectorAll('pre code')) {
-        const plainCode = code.textContent ?? '';
-        code.textContent = plainCode;
-        hljs.highlightElement(code as HTMLElement);
-        const copyCode = document.createElement('button');
-        copyCode.textContent = '复制代码';
-        copyCode.addEventListener('click', () => {
-          const prevTimer = codeCopyTimers.get(copyCode);
-          if (prevTimer) clearTimeout(prevTimer);
-          void navigator.clipboard
-            .writeText(code.textContent ?? '')
-            .then(() => {
-              copyCode.textContent = '已复制';
-            })
-            .catch(() => {
-              copyCode.textContent = '复制失败';
-            })
-            .finally(() => {
-              if (closed) return;
-              const resetTimer = setTimeout(() => {
-                codeCopyTimers.delete(copyCode);
-                if (!closed && copyCode.isConnected) copyCode.textContent = '复制代码';
-              }, TIMINGS.toastDurationMs);
-              codeCopyTimers.set(copyCode, resetTimer);
-            });
-        });
-        code.parentElement?.append(copyCode);
-      }
+
+    if (isWaitingForStream) {
+      const hint = document.createElement('p');
+      hint.className = 'loading-hint';
+      hint.textContent = '正在等待模型流式输出译文…';
+      article.replaceChildren(hint);
+      tocItems.replaceChildren();
+      return;
     }
+
+    const html = await marked.parse(content);
+    if (lastRendered !== key || closed) return;
+    article.innerHTML = DOMPurify.sanitize(html);
+    for (const link of article.querySelectorAll('a')) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    for (const code of article.querySelectorAll('pre code')) {
+      const plainCode = code.textContent ?? '';
+      code.textContent = plainCode;
+      hljs.highlightElement(code as HTMLElement);
+      const copyCode = document.createElement('button');
+      copyCode.className = 'code-copy';
+      copyCode.textContent = '复制代码';
+      copyCode.addEventListener('click', () => {
+        const prevTimer = codeCopyTimers.get(copyCode);
+        if (prevTimer) clearTimeout(prevTimer);
+        void navigator.clipboard
+          .writeText(code.textContent ?? '')
+          .then(() => {
+            copyCode.textContent = '已复制';
+          })
+          .catch(() => {
+            copyCode.textContent = '复制失败';
+          })
+          .finally(() => {
+            if (closed) return;
+            const resetTimer = setTimeout(() => {
+              codeCopyTimers.delete(copyCode);
+              if (!closed && copyCode.isConnected) copyCode.textContent = '复制代码';
+            }, TIMINGS.toastDurationMs);
+            codeCopyTimers.set(copyCode, resetTimer);
+          });
+      });
+      code.parentElement?.append(copyCode);
+    }
+
     tocItems.replaceChildren();
     for (const heading of article.querySelectorAll('h1,h2,h3')) {
       const item = document.createElement('button');
@@ -269,32 +329,108 @@ export async function openReader(
     [...tocItems.children].forEach((item, index) => item.classList.toggle('active', index === active));
   });
 
-  view.addEventListener('change', () => void render());
-  copy.addEventListener(
-    'click',
-    () =>
-      void navigator.clipboard
-        .writeText(translated)
-        .then(() => {
-          flashStatus('译文已复制');
-        })
-        .catch(() => {
-          flashStatus('复制失败，请检查剪贴板权限');
-        }),
-  );
-  download.addEventListener('click', () => {
-    try {
-      const url = URL.createObjectURL(new Blob([translated], { type: 'text/markdown;charset=utf-8' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${title.replace(/[\\/:*?"<>|]/g, '_') || 'translation'}.md`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), TIMINGS.downloadRevokeDelayMs);
-      flashStatus('已开始下载 .md');
-    } catch {
-      flashStatus('下载失败，请重试');
+  for (const button of viewButtons) {
+    button.addEventListener('click', () => {
+      const next = button.dataset.view as ReaderView;
+      if (next === currentView) return;
+      currentView = next;
+      for (const item of viewButtons) {
+        const selected = item.dataset.view === currentView;
+        item.setAttribute('aria-pressed', String(selected));
+        item.classList.toggle('active', selected);
+      }
+      void render();
+    });
+  }
+
+  const mergeStreaming = (
+    existing: Record<string, string> | undefined,
+    incoming: Record<string, string> | undefined,
+  ): Record<string, string> => {
+    const merged = { ...existing };
+    if (!incoming) return merged;
+    for (const [id, text] of Object.entries(incoming)) {
+      if (!(id in merged) || text.length >= (merged[id]?.length ?? 0)) {
+        merged[id] = text;
+      }
     }
-  });
+    return merged;
+  };
+
+  const applyProgress = (progress: TranslationProgress) => {
+    if (closed) return;
+    const running = progress.status === 'running' || progress.status === 'pending';
+    taskRunning = running;
+    translated = running
+      ? units.map((unit) => progress.results[unit.id] ?? progress.streaming?.[unit.id] ?? '').join('')
+      : units.map((unit) => progress.results[unit.id] ?? unit.text).join('');
+    progressBar.max = 100;
+    progressBar.value = progress.percent ?? Math.round((progress.completed / Math.max(progress.total, 1)) * 100);
+    progressBar.hidden = !running;
+    cancel.hidden = !running;
+    setTaskStatus(progressText(progress));
+    if (!running) {
+      unsubscribeTask?.();
+      unsubscribeTask = undefined;
+      cancel.disabled = true;
+      force.disabled = false;
+      retry.hidden = progress.status !== 'partial_failed' && progress.status !== 'failed';
+    }
+    void render();
+  };
+
+  const connectStream = () => {
+    unsubscribeTask?.();
+    unsubscribeTask = subscribeTask(taskId, {
+      onSnapshot(snapshot) {
+        currentProgress =
+          snapshot.status === 'running' || snapshot.status === 'pending'
+            ? {
+                ...snapshot,
+                results: { ...currentProgress.results, ...snapshot.results },
+                streaming: mergeStreaming(currentProgress.streaming, snapshot.streaming),
+              }
+            : snapshot;
+        applyProgress(currentProgress);
+      },
+      onDelta(delta: TaskDeltaEvent) {
+        currentProgress = {
+          ...currentProgress,
+          status: delta.status,
+          total: delta.total,
+          completed: delta.completed,
+          unitTotal: delta.unitTotal ?? currentProgress.unitTotal,
+          unitCompleted: delta.unitCompleted ?? currentProgress.unitCompleted,
+          percent: delta.percent ?? currentProgress.percent,
+          results: delta.results ? { ...currentProgress.results, ...delta.results } : currentProgress.results,
+          streaming: mergeStreaming(currentProgress.streaming, delta.streaming),
+          ...(delta.error !== undefined ? { error: delta.error } : {}),
+          ...(delta.failed ? { failed: [...new Set([...currentProgress.failed, ...delta.failed])] } : {}),
+        };
+        applyProgress(currentProgress);
+      },
+      onMissing() {
+        unsubscribeTask?.();
+        unsubscribeTask = undefined;
+        setTaskStatus('任务已中断，请重新翻译。');
+        cancel.hidden = true;
+        cancel.disabled = true;
+        force.disabled = false;
+      },
+      onReconnecting() {
+        setTaskStatus('连接中断，正在重试…');
+      },
+      onError() {
+        unsubscribeTask?.();
+        unsubscribeTask = undefined;
+        setTaskStatus('任务状态不可用。');
+        cancel.hidden = true;
+        cancel.disabled = true;
+        force.disabled = false;
+      },
+    });
+  };
+
   force.addEventListener(
     'click',
     () =>
@@ -312,9 +448,18 @@ export async function openReader(
           if (!next?.ok || !next.id) throw new Error(next?.error ?? '无法重新翻译。');
           if (closed) return;
           taskId = next.id as string;
+          currentProgress = {
+            status: 'pending',
+            total: 0,
+            completed: 0,
+            results: {},
+            streaming: {},
+            failed: [],
+          };
+          cancel.hidden = false;
           cancel.disabled = false;
           retry.hidden = true;
-          void poll();
+          connectStream();
         } catch (error) {
           setTaskStatus(error instanceof Error ? error.message : '无法重新翻译。');
           force.disabled = false;
@@ -330,10 +475,18 @@ export async function openReader(
         try {
           const result = await browser.runtime.sendMessage({ type: 'retry-task', id: taskId });
           if (!result?.ok) throw new Error(result?.error ?? '无法重试。');
+          currentProgress = {
+            ...currentProgress,
+            status: 'running',
+            streaming: {},
+            failed: [],
+            error: undefined,
+          };
           retry.hidden = true;
           force.disabled = true;
+          cancel.hidden = false;
           cancel.disabled = false;
-          void poll();
+          connectStream();
         } catch (error) {
           setTaskStatus(error instanceof Error ? error.message : '无法重试。');
         } finally {
@@ -342,51 +495,5 @@ export async function openReader(
       })(),
   );
 
-  const poll = async () => {
-    try {
-      const event = (await browser.runtime.sendMessage({
-        type: 'task-status',
-        id: taskId,
-      })) as StateSnapshotEvent | null;
-      const progress = event?.type === 'STATE_SNAPSHOT' ? (event.snapshot as TranslationProgress) : null;
-      if (closed) return;
-      if (!progress) {
-        setTaskStatus('任务已中断，请重新翻译。');
-        cancel.disabled = true;
-        force.disabled = false;
-        return;
-      }
-      statusErrors = 0;
-      translated = units
-        .map((unit) => progress.results[unit.id] ?? progress.streaming?.[unit.id] ?? unit.text)
-        .join('');
-      const complete = progress.status === 'completed';
-      copy.disabled = !complete;
-      download.disabled = !complete;
-      progressBar.max = Math.max(progress.total, 1);
-      progressBar.value = progress.completed;
-      progressBar.hidden = progress.status !== 'running' && progress.status !== 'pending';
-      await render();
-      if (closed) return;
-      setTaskStatus(progressText(progress));
-      if (progress.status === 'running' || progress.status === 'pending')
-        timer = setTimeout(() => void poll(), TIMINGS.pollIntervalMs);
-      else {
-        cancel.disabled = true;
-        force.disabled = false;
-        retry.hidden = progress.status !== 'partial_failed' && progress.status !== 'failed';
-      }
-    } catch {
-      if (closed) return;
-      if (++statusErrors <= TIMINGS.maxPollErrors) {
-        setTaskStatus('连接中断，正在重试…');
-        timer = setTimeout(() => void poll(), TIMINGS.pollErrorRetryIntervalMs);
-      } else {
-        setTaskStatus('任务状态不可用。');
-        cancel.disabled = true;
-        force.disabled = false;
-      }
-    }
-  };
-  void poll();
+  connectStream();
 }

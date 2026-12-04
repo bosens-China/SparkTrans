@@ -24,15 +24,16 @@ export const TIMINGS = {
   catalogSyncTimeoutMs: 12_000,
   catalogRefreshIntervalMs: 24 * 60 * 60 * 1000,
   testConnectionTimeoutMs: 30_000,
-  pollIntervalMs: 800,
-  pollErrorRetryIntervalMs: 1000,
-  maxPollErrors: 3,
+  streamReconnectDelayMs: 500,
+  maxStreamReconnects: 5,
+  immersiveDeltaThrottleMs: 80,
   maxRetryAttempts: 3,
   retryBaseDelayMs: 500,
   toastDurationMs: 3000,
   statusDismissMs: 5000,
-  downloadRevokeDelayMs: 1000,
 } as const;
+
+export const TASK_STREAM_PORT_NAME = 'sparktrans-task-stream';
 
 export const STORAGE = {
   settingsLockName: 'sparktrans-settings',
@@ -43,11 +44,14 @@ export const STORAGE = {
   usageStoreName: 'calls',
 } as const;
 
+const AD_CONTAINER_SELECTOR =
+  'ins.adsbygoogle,[data-ad-slot],[data-ad-client],[data-google-query-id],[aria-label="advertisement" i],[aria-label="sponsored" i],[data-testid="advertisement" i]';
+
 export const DOM_TRANSLATION = {
   nodeMarkerPrefix: '⟦SPARK_NODE_',
   nodeMarkerSuffix: '⟧',
-  excludedSelector:
-    'script,style,noscript,svg,video,iframe,code,pre,kbd,samp,var,input,textarea,select,[contenteditable]:not([contenteditable="false" i]), [translate="no" i],.notranslate,[hidden],[aria-hidden="true"]',
+  adContainerSelector: AD_CONTAINER_SELECTOR,
+  excludedSelector: `script,style,noscript,svg,video,iframe,code,pre,kbd,samp,var,input,textarea,select,[contenteditable]:not([contenteditable="false" i]), [translate="no" i],.notranslate,[hidden],[aria-hidden="true"],${AD_CONTAINER_SELECTOR}`,
   codeProtectedAncestorSelector:
     'script,style,noscript,svg,video,iframe,[hidden],[aria-hidden="true"],[contenteditable]:not([contenteditable="false" i]),[translate="no" i],.notranslate',
   blockOwnerSelector:
@@ -56,9 +60,8 @@ export const DOM_TRANSLATION = {
 
 export const READER_OPTIONS = {
   views: [
-    ['translation', '译文阅读'],
-    ['original', '原文查看'],
-    ['source', 'Markdown 源码'],
+    ['translation', '译文'],
+    ['original', '原文'],
   ],
   fontSizes: [
     ['14', '小字号'],
@@ -69,6 +72,11 @@ export const READER_OPTIONS = {
     ['640', '窄版心'],
     ['860', '适中版心'],
     ['1100', '宽版心'],
+  ],
+  themes: [
+    ['auto', '跟随系统'],
+    ['light', '浅色'],
+    ['dark', '深色'],
   ],
   narrowScreenBreakpoint: 800,
 } as const;

@@ -71,4 +71,47 @@ describe('page text', () => {
     globalThis.NodeFilter = dom.window.NodeFilter;
     expect(collectPageText(dom.window.document).units.map((unit) => unit.text)).toEqual(['Readable']);
   });
+
+  it('ignores unmistakable ad containers while keeping navbars and main content', () => {
+    const dom = new JSDOM(
+      '<body><nav><a href="/docs">Docs</a></nav><ins class="adsbygoogle">Buy now</ins><div data-ad-slot="123">Sponsored Banner</div><p>Core article text</p></body>',
+    );
+    globalThis.NodeFilter = dom.window.NodeFilter;
+    expect(collectPageText(dom.window.document).units.map((unit) => unit.text)).toEqual(['Docs', 'Core article text']);
+  });
+
+  it('splits rehype-pretty-code blocks per line, skips punctuation/blank lines, detects plaintext vs js, and keeps block comments together', () => {
+    const html = `<body>
+      <figure data-rehype-pretty-code-figure="">
+        <div class="code-block-wrapper">
+          <pre tabindex="0" data-language="text" class="code-block">
+            <code data-language="text" style="display:grid">
+              <span data-line=""><span># @researcher (sandbox-1)</span></span>
+              <span data-line=""><span>-&gt; grep("retry", "src/webhooks/")</span></span>
+              <span data-line=""><span>...</span></span>
+              <span data-line=""> </span>
+              <span data-line=""><span># @builder (worktree-2): checks board mid-task</span></span>
+            </code>
+          </pre>
+        </div>
+      </figure>
+      <pre data-language="js"><code><span data-line=""><span>/* multi-line</span></span>\n<span data-line=""><span>   block comment */</span></span>\n<span data-line=""><span>const x = 1; // greeting</span></span>\n<span data-line=""><span>}</span></span></code></pre>
+    </body>`;
+    const dom = new JSDOM(html);
+    globalThis.NodeFilter = dom.window.NodeFilter;
+    const { units } = collectPageText(dom.window.document);
+
+    expect(units).toEqual([
+      { id: '0', text: '# @researcher (sandbox-1)', kind: 'text' },
+      { id: '1', text: '-> grep("retry", "src/webhooks/")', kind: 'text' },
+      { id: '2', text: '# @builder (worktree-2): checks board mid-task', kind: 'text' },
+      {
+        id: '3',
+        text: '⟦SPARK_NODE_0⟧/* multi-line⟦SPARK_NODE_1⟧   block comment */⟦SPARK_NODE_2⟧',
+        kind: 'code',
+        lang: 'js',
+      },
+      { id: '4', text: 'const x = 1; // greeting', kind: 'code', lang: 'js' },
+    ]);
+  });
 });

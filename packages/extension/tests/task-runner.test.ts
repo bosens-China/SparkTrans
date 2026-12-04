@@ -94,6 +94,7 @@ describe('runTranslation', () => {
       { id: '1', text: 'Paragraph', kind: 'text' },
     ];
     const previews: string[] = [];
+    const percents: number[] = [];
     const translate = vi.fn(async (_batch: Unit[], _signal: AbortSignal, onText: (t: string) => void) => {
       onText('# 标题');
       return '# 标题\n\n段落';
@@ -105,6 +106,7 @@ describe('runTranslation', () => {
       new AbortController().signal,
       (p) => {
         if (p.streaming?.['0']) previews.push(p.streaming['0']);
+        if (typeof p.percent === 'number') percents.push(p.percent);
       },
       3,
       60,
@@ -112,8 +114,165 @@ describe('runTranslation', () => {
     );
     expect(translate).toHaveBeenCalledOnce();
     expect(previews).toContain('# 标题');
+    expect(percents.some((val) => val > 0 && val <= 99)).toBe(true);
+    expect(result.percent).toBe(100);
     expect(result.status).toBe('completed');
     expect(result.results).toEqual({ '0': '# 标题\n\n段落', '1': '' });
+  });
+
+  it('streams completed one_click JSONL lines and tracks unit progress percentages', async () => {
+    const many: Unit[] = [
+      { id: '0', text: 'First paragraph', kind: 'text' },
+      { id: '1', text: 'Second paragraph', kind: 'text' },
+    ];
+    const snapshots: Array<{
+      unitCompleted?: number;
+      unitTotal?: number;
+      percent?: number;
+      streaming?: Record<string, string>;
+    }> = [];
+    const result = await runTranslation(
+      many,
+      500,
+      async (_batch, _signal, onText) => {
+        onText('{"id":"0","translation":"第一段"}\n{"id":"1","translation":"第');
+        return '{"id":"0","translation":"第一段"}\n{"id":"1","translation":"第二段"}';
+      },
+      new AbortController().signal,
+      (p) => {
+        snapshots.push({
+          unitCompleted: p.unitCompleted,
+          unitTotal: p.unitTotal,
+          percent: p.percent,
+          streaming: p.streaming,
+        });
+      },
+      3,
+      60,
+      'one_click',
+    );
+    expect(
+      snapshots.some(
+        (s) => s.streaming?.['0'] === '第一段' && s.unitCompleted === 1 && s.unitTotal === 2 && s.percent === 50,
+      ),
+    ).toBe(true);
+    expect(result.unitCompleted).toBe(2);
+    expect(result.unitTotal).toBe(2);
+    expect(result.percent).toBe(100);
+    expect(result.status).toBe('completed');
+  });
+
+  it('supports skip:true items in one_click streaming and preserves original text', async () => {
+    const many: Unit[] = [
+      { id: '0', text: '已是中文无需翻译', kind: 'text' },
+      { id: '1', text: 'Second paragraph', kind: 'text' },
+    ];
+    const snapshots: Array<{ unitCompleted?: number; percent?: number; streaming?: Record<string, string> }> = [];
+    const result = await runTranslation(
+      many,
+      500,
+      async (_batch, _signal, onText) => {
+        onText('{"id":"0","skip":true}');
+        return '{"id":"0","skip":true}\n{"id":"1","translation":"第二段"}';
+      },
+      new AbortController().signal,
+      (p) => {
+        snapshots.push({ unitCompleted: p.unitCompleted, percent: p.percent, streaming: p.streaming });
+      },
+      3,
+      60,
+      'one_click',
+    );
+    expect(
+      snapshots.some((s) => s.streaming?.['0'] === '已是中文无需翻译' && s.unitCompleted === 1 && s.percent === 50),
+    ).toBe(true);
+    expect(result.results).toEqual({ '0': '已是中文无需翻译', '1': '第二段' });
+    expect(result.percent).toBe(100);
+    expect(result.status).toBe('completed');
+  });
+
+  it('emits incremental onDelta only when JsonlTranslationStream matches new complete lines', async () => {
+    const many: Unit[] = [
+      { id: '0', text: 'One', kind: 'text' },
+      { id: '1', text: 'Two', kind: 'text' },
+    ];
+    const deltas: Array<{
+      streaming?: Record<string, string>;
+      results?: Record<string, string>;
+      unitCompleted?: number;
+    }> = [];
+    const result = await runTranslation(
+      many,
+      500,
+      async (_batch, _signal, onText) => {
+        onText('{"id":"0","trans', '{"id":"0","trans');
+        onText('{"id":"0","translation":"一"}\n{"id":"1",', 'lation":"一"}\n{"id":"1",');
+        onText('{"id":"0","translation":"一"}\n{"id":"1","skip":true}', '"skip":true}');
+        return '{"id":"0","translation":"一"}\n{"id":"1","skip":true}';
+      },
+      new AbortController().signal,
+      () => {},
+      3,
+      60,
+      'one_click',
+      many,
+      (delta) => {
+        deltas.push({
+          streaming: delta.streaming,
+          results: delta.results,
+          unitCompleted: delta.unitCompleted,
+        });
+      },
+    );
+    expect(deltas).toEqual([
+      { streaming: { '0': '一' }, results: undefined, unitCompleted: 1 },
+      { streaming: { '1': 'Two' }, results: undefined, unitCompleted: 2 },
+      { streaming: undefined, results: { '0': '一', '1': 'Two' }, unitCompleted: 2 },
+    ]);
+    expect(result.status).toBe('completed');
+  });
+
+  it('estimates sparse JSONL progress by unit cursor and never resets backwards across retries', async () => {
+    const many: Unit[] = [
+      { id: '0', text: 'Skip me', kind: 'text' },
+      { id: '1', text: 'Translate me', kind: 'text' },
+      { id: '2', text: 'Last item', kind: 'text' },
+    ];
+    let attempts = 0;
+    const percents: number[] = [];
+    const unitCompletedHistory: number[] = [];
+
+    const result = await runTranslation(
+      many,
+      500,
+      async (_batch, _signal, onText) => {
+        attempts++;
+        if (attempts === 1) {
+          // Sparse output skips id "0" and jumps directly to id "1" -> position 2/3 (67%), then fails with 429
+          onText('{"id":"1","translation":"翻译我"}\n', '{"id":"1","translation":"翻译我"}\n');
+          throw Object.assign(new Error('rate limited'), { status: 429 });
+        }
+        return '{"id":"1","translation":"翻译我"}';
+      },
+      new AbortController().signal,
+      (p) => {
+        if (typeof p.percent === 'number') percents.push(p.percent);
+        if (typeof p.unitCompleted === 'number') unitCompletedHistory.push(p.unitCompleted);
+      },
+      3,
+      60,
+      'one_click',
+    );
+
+    expect(attempts).toBe(2);
+    expect(unitCompletedHistory).toContain(2);
+    expect(percents.length).toBeGreaterThan(1);
+    for (let i = 1; i < percents.length; i++) {
+      expect(percents[i]!).toBeGreaterThanOrEqual(percents[i - 1]!);
+    }
+    expect(result.status).toBe('completed');
+    expect(result.percent).toBe(100);
+    expect(result.results).toEqual({ '0': 'Skip me', '1': '翻译我', '2': 'Last item' });
   });
 
   it('stops scheduling on an authentication error', async () => {

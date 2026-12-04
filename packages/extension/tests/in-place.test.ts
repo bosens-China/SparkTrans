@@ -23,15 +23,28 @@ describe('in-place translation', () => {
         starts++;
         return { ok: true };
       }
+      return null;
+    });
+    const connect = vi.fn(() => {
+      const listeners: Array<(msg: unknown) => void> = [];
       return {
-        type: 'STATE_SNAPSHOT',
-        snapshot:
-          starts === 1
-            ? { status: 'partial_failed', total: 2, completed: 1, results: { '0': '你好' }, failed: ['1'] }
-            : { status: 'completed', total: 1, completed: 1, results: { '1': '// 你好' }, failed: [] },
+        name: 'sparktrans-task-stream',
+        onMessage: { addListener: (fn: (msg: unknown) => void) => listeners.push(fn) },
+        onDisconnect: { addListener: vi.fn() },
+        disconnect: vi.fn(),
+        postMessage: vi.fn((msg: { type?: string; id?: string }) => {
+          if (msg.type !== 'subscribe-task') return;
+          const snapshot =
+            starts === 1
+              ? { status: 'partial_failed', total: 2, completed: 1, results: { '0': '你好' }, failed: ['1'] }
+              : { status: 'completed', total: 1, completed: 1, results: { '1': '// 你好' }, failed: [] };
+          queueMicrotask(() => {
+            listeners.forEach((fn) => fn({ type: 'TASK_SNAPSHOT', taskId: msg.id, snapshot }));
+          });
+        }),
       };
     });
-    vi.stubGlobal('browser', { runtime: { sendMessage } });
+    vi.stubGlobal('browser', { runtime: { sendMessage, connect } });
     await translatePage(document);
     const shadow = document.documentElement.lastElementChild!.shadowRoot!;
     const retry = Array.from(shadow.querySelectorAll('button')).find(
@@ -54,5 +67,192 @@ describe('in-place translation', () => {
     await expect(translatePage(document)).rejects.toThrow('部分内容无法安全回填');
     expect(pageStatus(document)).toBe('partial');
     expect(document.querySelector('p')?.textContent).toBe('Changed by page');
+  });
+
+  it('applies streaming JSONL translations live and updates the progress bar while running', async () => {
+    const dom = new JSDOM('<html><body><p>First</p><p>Second</p></body></html>', {
+      url: 'https://example.com/streaming',
+    });
+    const document = dom.window.document;
+    const attach = dom.window.Element.prototype.attachShadow;
+    vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
+      return attach.call(this, { mode: 'open' });
+    });
+    vi.stubGlobal('NodeFilter', dom.window.NodeFilter);
+    let emitToPage: ((event: unknown) => void) | undefined;
+    const sendMessage = vi.fn(async (message: { type: string }) => {
+      if (message.type === 'start-task') return { ok: true, id: 'stream-task' };
+      return null;
+    });
+    const connect = vi.fn(() => {
+      const listeners: Array<(msg: unknown) => void> = [];
+      emitToPage = (event: unknown) => listeners.forEach((fn) => fn(event));
+      return {
+        name: 'sparktrans-task-stream',
+        onMessage: { addListener: (fn: (msg: unknown) => void) => listeners.push(fn) },
+        onDisconnect: { addListener: vi.fn() },
+        disconnect: vi.fn(),
+        postMessage: vi.fn((msg: { type?: string; id?: string }) => {
+          if (msg.type !== 'subscribe-task') return;
+          queueMicrotask(() => {
+            emitToPage?.({
+              type: 'TASK_SNAPSHOT',
+              taskId: msg.id,
+              snapshot: {
+                status: 'running',
+                total: 1,
+                completed: 0,
+                unitTotal: 2,
+                unitCompleted: 0,
+                percent: 0,
+                results: {},
+                failed: [],
+              },
+            });
+            emitToPage?.({
+              type: 'TASK_DELTA',
+              taskId: msg.id,
+              status: 'running',
+              total: 1,
+              completed: 0,
+              unitTotal: 2,
+              unitCompleted: 1,
+              percent: 50,
+              streaming: { '0': '第一段' },
+            });
+          });
+        }),
+      };
+    });
+    vi.stubGlobal('browser', { runtime: { sendMessage, connect } });
+    await translatePage(document);
+    const shadow = document.documentElement.lastElementChild!.shadowRoot!;
+    await vi.waitFor(() => expect(document.querySelectorAll('p')[0]?.textContent).toBe('第一段'));
+    expect(document.querySelectorAll('p')[1]?.textContent).toBe('Second');
+    expect(shadow.querySelector('.label')?.textContent).toBe('翻译中… 50%');
+    expect((shadow.querySelector('.progress-fill') as HTMLElement).style.width).toBe('50%');
+
+    // Stale lower-percent snapshot never pulls the progress bar backwards
+    emitToPage?.({
+      type: 'TASK_SNAPSHOT',
+      taskId: 'stream-task',
+      snapshot: {
+        status: 'running',
+        total: 1,
+        completed: 0,
+        unitTotal: 2,
+        unitCompleted: 0,
+        percent: 10,
+        results: {},
+        failed: [],
+      },
+    });
+    expect(shadow.querySelector('.label')?.textContent).toBe('翻译中… 50%');
+    expect((shadow.querySelector('.progress-fill') as HTMLElement).style.width).toBe('50%');
+
+    emitToPage?.({
+      type: 'TASK_SNAPSHOT',
+      taskId: 'stream-task',
+      snapshot: {
+        status: 'completed',
+        total: 1,
+        completed: 1,
+        unitTotal: 2,
+        unitCompleted: 2,
+        percent: 100,
+        results: { '0': '最终译文', '1': '第二段' },
+        failed: [],
+      },
+    });
+    await vi.waitFor(() => expect(document.querySelectorAll('p')[1]?.textContent).toBe('第二段'), { timeout: 1500 });
+    expect(document.querySelectorAll('p')[0]?.textContent).toBe('最终译文');
+    expect(pageStatus(document)).toBe('translated');
+    await translatePage(document);
+    expect(document.querySelector('p')?.textContent).toBe('First');
+  });
+
+  it.each(['TASK_SNAPSHOT', 'TASK_DELTA'])('ignores %s after SPA navigation', async (type) => {
+    const dom = new JSDOM('<p>Hello</p>', { url: 'https://example.com/old' });
+    vi.stubGlobal('NodeFilter', dom.window.NodeFilter);
+    let emit!: (event: unknown) => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal('browser', {
+      runtime: {
+        sendMessage: vi.fn().mockResolvedValue({ ok: true, id: 'old' }),
+        connect: () => ({
+          postMessage: vi.fn(),
+          disconnect,
+          onMessage: {
+            addListener(fn: typeof emit) {
+              emit = fn;
+            },
+          },
+          onDisconnect: { addListener: vi.fn() },
+        }),
+      },
+    });
+    const { document, history } = dom.window;
+    await translatePage(document);
+    history.pushState({}, '', '/new');
+    const progress = { status: 'running', total: 1, completed: 0, results: { '0': '旧页面' }, failed: [] };
+    emit({ type, taskId: 'old', ...progress, snapshot: progress });
+    expect(document.querySelector('p')?.textContent).toBe('Hello');
+    expect(pageStatus(document)).toBe('original');
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
+  it('leaves skipped units (value equal to original) untouched without mutating the DOM node', async () => {
+    const dom = new JSDOM('<html><body><p>已是中文</p><p>Translate me</p></body></html>', {
+      url: 'https://example.com/skip',
+    });
+    const document = dom.window.document;
+    const attach = dom.window.Element.prototype.attachShadow;
+    vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
+      return attach.call(this, { mode: 'open' });
+    });
+    vi.stubGlobal('NodeFilter', dom.window.NodeFilter);
+    const firstTextNode = document.querySelectorAll('p')[0]!.firstChild as Text;
+    const dataSetterSpy = vi.spyOn(firstTextNode, 'data', 'set');
+
+    const sendMessage = vi.fn(async (message: { type: string }) => {
+      if (message.type === 'start-task') return { ok: true, id: 'skip-task' };
+      return null;
+    });
+    const connect = vi.fn(() => {
+      const listeners: Array<(msg: unknown) => void> = [];
+      return {
+        name: 'sparktrans-task-stream',
+        onMessage: { addListener: (fn: (msg: unknown) => void) => listeners.push(fn) },
+        onDisconnect: { addListener: vi.fn() },
+        disconnect: vi.fn(),
+        postMessage: vi.fn((msg: { type?: string; id?: string }) => {
+          if (msg.type !== 'subscribe-task') return;
+          queueMicrotask(() => {
+            listeners.forEach((fn) =>
+              fn({
+                type: 'TASK_SNAPSHOT',
+                taskId: msg.id,
+                snapshot: {
+                  status: 'completed',
+                  total: 1,
+                  completed: 1,
+                  unitTotal: 2,
+                  unitCompleted: 2,
+                  percent: 100,
+                  results: { '0': '已是中文', '1': '翻译我' },
+                  failed: [],
+                },
+              }),
+            );
+          });
+        }),
+      };
+    });
+    vi.stubGlobal('browser', { runtime: { sendMessage, connect } });
+    await translatePage(document);
+    await vi.waitFor(() => expect(document.querySelectorAll('p')[1]?.textContent).toBe('翻译我'));
+    expect(dataSetterSpy).not.toHaveBeenCalled();
+    expect(document.querySelectorAll('p')[0]?.textContent).toBe('已是中文');
+    expect(pageStatus(document)).toBe('translated');
   });
 });

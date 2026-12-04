@@ -177,6 +177,24 @@ describe('background tasks', () => {
     expect(getTask(next)?.results).toEqual({ '0': '译文', '1': '译文' });
   });
 
+  it('only reuses a code unit when the language matches', async () => {
+    for (const [id, lang, shouldTranslate] of [
+      ['a', 'js', true],
+      ['b', 'ts', true],
+      ['c', 'js', false],
+    ] as const) {
+      config.translated = [];
+      const task = await startTask({
+        type: 'start-task',
+        mode: 'one_click',
+        force: false,
+        units: [{ id, lang, text: '// Hello', kind: 'code' }],
+      });
+      await vi.waitFor(() => expect(getTask(task)?.status).toBe('completed'));
+      expect(config.translated).toEqual(shouldTranslate ? [id] : []);
+    }
+  });
+
   it('retries failed batches and caches the complete combined result', async () => {
     config.failCode = true;
     config.contextLength = 1500;

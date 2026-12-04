@@ -2,8 +2,10 @@ import { testConnection } from '@/src/core/model';
 import { startTaskSchema } from '@/src/core/tasks';
 import { pairedProfile, profileSchema, readSettings } from '@/src/services/config';
 import { fetchModels, syncCatalog } from '@/src/services/providers';
-import { LIMITS } from '@/src/shared/constants';
+import { LIMITS, TASK_STREAM_PORT_NAME } from '@/src/shared/constants';
 import { connectionError } from '@/src/shared/errors';
+import { listenForMessage, messageErrorText } from '@/src/shared/messages';
+import type { StateSnapshotEvent, TaskPushEvent } from '@/src/shared/types';
 import { normalizeBaseUrl } from '@/src/shared/urls';
 
 const chrome = (
@@ -20,20 +22,21 @@ const chrome = (
 
 const MENU_ONE_CLICK = 'one-click-translate';
 const MENU_IMMERSIVE = 'immersive-translate';
+const MENU_EXTRACT_MD = 'extract-markdown';
 const DOCUMENT_URL_PATTERNS = ['http://*/*', 'https://*/*'];
 
 let creatingOffscreen: Promise<void> | undefined;
 async function ensureTaskWorker(): Promise<void> {
-  if (await chrome.offscreen.hasDocument()) return;
-  creatingOffscreen ??= chrome.offscreen
-    .createDocument({
+  creatingOffscreen ??= (async () => {
+    if (await chrome.offscreen.hasDocument()) return;
+    await chrome.offscreen.createDocument({
       url: 'offscreen.html',
       reasons: ['WORKERS'],
       justification: 'Run long translations independently of webpage and service worker lifetimes',
-    })
-    .finally(() => {
-      creatingOffscreen = undefined;
     });
+  })().finally(() => {
+    creatingOffscreen = undefined;
+  });
   await creatingOffscreen;
 }
 
@@ -63,6 +66,12 @@ async function createContextMenus(): Promise<void> {
     contexts: ['page', 'selection'],
     documentUrlPatterns: DOCUMENT_URL_PATTERNS,
   });
+  browser.contextMenus.create({
+    id: MENU_EXTRACT_MD,
+    title: '提取 Markdown',
+    contexts: ['page', 'selection'],
+    documentUrlPatterns: DOCUMENT_URL_PATTERNS,
+  });
 }
 
 async function syncContextMenus(tabUrl?: string): Promise<void> {
@@ -87,10 +96,14 @@ async function syncContextMenus(tabUrl?: string): Promise<void> {
         : !pageOk
           ? '（当前页面不支持）'
           : '';
+    const extractSuffix = !pageOk ? '（当前页面不支持）' : '';
 
     await Promise.all([
       browser.contextMenus.update(MENU_ONE_CLICK, { enabled, title: `一键翻译${suffix}` }).catch(() => {}),
       browser.contextMenus.update(MENU_IMMERSIVE, { enabled, title: `沉浸翻译${suffix}` }).catch(() => {}),
+      browser.contextMenus
+        .update(MENU_EXTRACT_MD, { enabled: pageOk, title: `提取 Markdown${extractSuffix}` })
+        .catch(() => {}),
     ]);
   } catch {
     /* 忽略菜单初始化前的竞态更新。 */
@@ -129,34 +142,130 @@ export default defineBackground(() => {
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if (!tab?.id || typeof info.menuItemId !== 'string') return;
     const tabId = tab.id;
+    const isExtract = info.menuItemId === MENU_EXTRACT_MD;
     if (!isSupportedPageUrl(tab.url)) {
       void browser.action.setBadgeText({ tabId, text: '!' });
-      void browser.action.setTitle({ tabId, title: '当前页面不支持翻译。' });
+      void browser.action.setTitle({
+        tabId,
+        title: isExtract ? '当前页面不支持提取 Markdown。' : '当前页面不支持翻译。',
+      });
       return;
     }
     void (async () => {
-      const settings = await readSettings();
-      const activeProfile = settings.profiles.find((p) => p.id === settings.activeProfileId);
-      if (!activeProfile || !activeProfile.contextLength || activeProfile.contextLength < LIMITS.contextLengthMin) {
-        await browser.tabs.create({ url: browser.runtime.getURL('/options.html#/providers') });
-        return;
+      if (!isExtract) {
+        const settings = await readSettings();
+        const activeProfile = settings.profiles.find((p) => p.id === settings.activeProfileId);
+        if (!activeProfile || !activeProfile.contextLength || activeProfile.contextLength < LIMITS.contextLengthMin) {
+          await browser.tabs.create({ url: browser.runtime.getURL('/options.html#/providers') });
+          return;
+        }
       }
       await browser.scripting.executeScript({ target: { tabId }, files: ['/page.js'] });
       const result = await browser.tabs.sendMessage(tabId, { type: info.menuItemId });
       void browser.action.setBadgeText({ tabId, text: '' });
-      if (result?.ok === false && result.error?.includes('设置')) {
+      if (!isExtract && result?.ok === false && result.error?.includes('设置')) {
         await browser.tabs.create({ url: browser.runtime.getURL('/options.html#/providers') });
       }
     })().catch(() => {
       void browser.action.setBadgeText({ tabId, text: '!' });
-      void browser.action.setTitle({ tabId, title: '当前页面不支持翻译。' });
+      void browser.action.setTitle({
+        tabId,
+        title: isExtract ? '当前页面不支持提取 Markdown。' : '当前页面不支持翻译。',
+      });
       void chrome.action.openPopup?.().catch(() => {});
     });
   });
 
-  browser.runtime.onMessage.addListener((message: unknown) => {
+  type TaskStreamPort = ReturnType<typeof browser.runtime.connect>;
+  const taskPorts = new Map<string, Set<TaskStreamPort>>();
+
+  browser.runtime.onConnect.addListener((port) => {
+    if (port.name !== TASK_STREAM_PORT_NAME) return;
+    let subscribedTaskId: string | null = null;
+    let disconnected = false;
+    const unsubscribe = () => {
+      if (!subscribedTaskId) return;
+      const subscribers = taskPorts.get(subscribedTaskId);
+      subscribers?.delete(port);
+      if (subscribers && !subscribers.size) taskPorts.delete(subscribedTaskId);
+      subscribedTaskId = null;
+    };
+    port.onDisconnect.addListener(() => {
+      disconnected = true;
+      unsubscribe();
+    });
+    port.onMessage.addListener((raw: unknown) => {
+      if (
+        typeof raw !== 'object' ||
+        raw === null ||
+        !('type' in raw) ||
+        raw.type !== 'subscribe-task' ||
+        !('id' in raw) ||
+        typeof raw.id !== 'string'
+      ) {
+        return;
+      }
+      unsubscribe();
+      const id = raw.id;
+      subscribedTaskId = id;
+      let subscribers = taskPorts.get(id);
+      if (!subscribers) {
+        subscribers = new Set();
+        taskPorts.set(id, subscribers);
+      }
+      subscribers.add(port);
+      void (async () => {
+        try {
+          const event = (await chrome.offscreen.hasDocument())
+            ? ((await browser.runtime.sendMessage({
+                target: 'translation-worker',
+                type: 'task-status',
+                id,
+              })) as StateSnapshotEvent | { ok: false; error: string } | null | undefined)
+            : null;
+          if (disconnected || subscribedTaskId !== id) return;
+          if (event === undefined || (event && 'error' in event)) {
+            throw new Error(event?.error ?? '离屏文档未响应');
+          }
+          if (event?.snapshot) {
+            port.postMessage({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: event.snapshot });
+          } else {
+            port.postMessage({ type: 'TASK_MISSING', taskId: id });
+          }
+        } catch {
+          if (disconnected || subscribedTaskId !== id) return;
+          unsubscribe();
+          port.disconnect();
+        }
+      })();
+    });
+  });
+
+  listenForMessage((message) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return;
     if ('target' in message && message.target === 'translation-worker') return;
+    if (
+      message.type === 'task-event' &&
+      'event' in message &&
+      typeof message.event === 'object' &&
+      message.event !== null &&
+      'taskId' in message.event &&
+      typeof message.event.taskId === 'string'
+    ) {
+      const pushEvent = message.event as TaskPushEvent;
+      const subscribers = taskPorts.get(pushEvent.taskId);
+      if (subscribers) {
+        for (const port of [...subscribers]) {
+          try {
+            port.postMessage(pushEvent);
+          } catch {
+            subscribers.delete(port);
+          }
+        }
+        if (!subscribers.size) taskPorts.delete(pushEvent.taskId);
+      }
+      return Promise.resolve({ ok: true });
+    }
     if (
       message.type === 'list-models' &&
       'baseUrl' in message &&
@@ -198,7 +307,7 @@ export default defineBackground(() => {
             settings,
           });
         } catch (error) {
-          return { ok: false, error: error instanceof Error ? error.message : '无法创建任务' };
+          return { ok: false, error: messageErrorText(error, '无法创建任务') };
         }
       })();
     }
@@ -213,7 +322,7 @@ export default defineBackground(() => {
             settings: await readSettings(),
           });
         } catch (error) {
-          return { ok: false, error: error instanceof Error ? error.message : '无法重试。' };
+          return { ok: false, error: messageErrorText(error, '无法重试。') };
         }
       })();
     }
