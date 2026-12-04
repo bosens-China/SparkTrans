@@ -295,4 +295,80 @@ describe('background tasks', () => {
     expect(getTask(cached)?.fromCache).toBe(true);
     expect(getTask(cached)?.results).toEqual({ '0': '译文', '1': '// 译文' });
   });
+
+  it('stores one_click translations per normalized page URL, merges dynamic updates, and preserves hidden FAQ cache on forced retranslate', async () => {
+    const initial = startTaskSchema.parse({
+      type: 'start-task',
+      mode: 'one_click',
+      units: [{ id: '0', text: 'Article body', kind: 'text' }],
+      meta: { domain: 'docs.dev', url: 'https://docs.dev/guide#安装', title: 'Guide' },
+    });
+    const t1 = await startTask(initial);
+    await vi.waitFor(() => expect(getTask(t1)?.status).toBe('completed'));
+
+    // Dynamic FAQ on same page (even with different anchor hash) merges into the SAME 1 page record
+    const faq = startTaskSchema.parse({
+      type: 'start-task',
+      mode: 'one_click',
+      incremental: true,
+      units: [{ id: 'inc-1-0', text: 'Hidden FAQ answer', kind: 'text' }],
+      meta: { domain: 'docs.dev', url: 'https://docs.dev/guide#配置', title: 'Guide' },
+    });
+    const t2 = await startTask(faq);
+    await vi.waitFor(() => expect(getTask(t2)?.status).toBe('completed'));
+    expect(await listCaches()).toHaveLength(1);
+
+    // Hash routes stay isolated as distinct page caches
+    const hashRoute = startTaskSchema.parse({
+      type: 'start-task',
+      mode: 'one_click',
+      units: [{ id: '0', text: 'Orders list', kind: 'text' }],
+      meta: { domain: 'app.dev', url: 'https://app.dev/#/orders', title: 'Orders' },
+    });
+    const t3 = await startTask(hashRoute);
+    await vi.waitFor(() => expect(getTask(t3)?.status).toBe('completed'));
+    expect(await listCaches()).toHaveLength(2);
+
+    // Force retranslate visible body only: updates body, keeps unexpanded FAQ cached!
+    config.translation = '新版正文';
+    config.translated = [];
+    const forced = await startTask({ ...initial, force: true });
+    await vi.waitFor(() => expect(getTask(forced)?.status).toBe('completed'));
+    expect(config.translated).toEqual(['0']);
+
+    config.translated = [];
+    const faqAfterForce = await startTask(faq);
+    expect(getTask(faqAfterForce)?.fromCache).toBe(true);
+    expect(getTask(faqAfterForce)?.results['inc-1-0']).toBe('译文');
+    expect(config.translated).toEqual([]);
+  });
+
+  it('respects explicit session-locked preference over updated settings', async () => {
+    const first = await startTask(
+      startTaskSchema.parse({
+        type: 'start-task',
+        mode: 'one_click',
+        preference: '锁定中文',
+        units: [{ id: '0', text: 'Hello', kind: 'text' }],
+        meta: { domain: 'docs.dev', url: 'https://docs.dev/lock' },
+      }),
+    );
+    await vi.waitFor(() => expect(getTask(first)?.status).toBe('completed'));
+
+    // User changes global settings preference, but same-page follow-up passes locked preference
+    config.preference = '改成日文';
+    config.translated = [];
+    const hit = await startTask(
+      startTaskSchema.parse({
+        type: 'start-task',
+        mode: 'one_click',
+        preference: '锁定中文',
+        incremental: true,
+        units: [{ id: '0', text: 'Hello', kind: 'text' }],
+        meta: { domain: 'docs.dev', url: 'https://docs.dev/lock' },
+      }),
+    );
+    expect(getTask(hit)?.fromCache).toBe(true);
+    expect(config.translated).toEqual([]);
+  });
 });

@@ -163,15 +163,17 @@ try {
     throw new Error('The completed retry was not marked complete.');
   const previousCalls = calls;
   const cachedUsage = await options.evaluate(
-    () =>
+    (pageUrl) =>
       new Promise((resolveUsage, reject) => {
-        const request = indexedDB.open('sparktrans', 1);
+        const request = indexedDB.open('sparktrans');
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const db = request.result;
           const records = db.transaction('translation_cache').objectStore('translation_cache').getAll();
           records.onsuccess = () => {
-            resolveUsage(records.result.find((item) => item.results['0'] && item.results['1'])?.usage);
+            const pages = records.result.filter((item) => item.mode === 'one_click' && item.url === pageUrl);
+            const [page] = pages;
+            resolveUsage(pages.length === 1 && Object.keys(page.results).length === 2 ? page.usage : undefined);
             db.close();
           };
           records.onerror = () => {
@@ -180,6 +182,7 @@ try {
           };
         };
       }),
+    url,
   );
   if (!Array.isArray(cachedUsage) || cachedUsage.length < 2 || cachedUsage.some((item) => item.model !== 'test'))
     throw new Error('Completed cache is missing request usage metadata.');

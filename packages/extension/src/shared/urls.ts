@@ -21,6 +21,17 @@ export function isLocalBridgeUrl(value: string): boolean {
   }
 }
 
+export function normalizePageCacheUrl(value?: string): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    const keepHash = url.hash.startsWith('#/') || url.hash.startsWith('#!');
+    return `${url.origin}${url.pathname}${url.search}${keepHash ? url.hash : ''}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export function pageAvailability(tab?: { url?: string; status?: string }): 'loading' | 'ready' | 'unsupported' {
   if (!tab) return 'unsupported';
   if (tab.status === 'loading') return 'loading';

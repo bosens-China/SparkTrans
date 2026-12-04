@@ -30,6 +30,8 @@ export const TIMINGS = {
   retryBaseDelayMs: 500,
   toastDurationMs: 3000,
   statusDismissMs: 5000,
+  dynamicDebounceMs: 350,
+  dynamicMaxWaitMs: 1500,
 } as const;
 
 export const TASK_STREAM_PORT_NAME = 'sparktrans-task-stream';
@@ -39,6 +41,7 @@ export const STORAGE = {
   providerCatalogKey: 'providerCatalogCache',
   cacheDbName: 'sparktrans',
   cacheStoreName: 'translation_cache',
+  pageCacheVersion: 2,
   usageDbName: 'sparktrans_usage',
   usageStoreName: 'calls',
 } as const;
@@ -51,6 +54,7 @@ export const DOM_TRANSLATION = {
   excludedSelector: `script,style,noscript,svg,video,iframe,input,textarea,select,[contenteditable]:not([contenteditable="false" i]),[translate="no" i],.notranslate,[hidden],[aria-hidden="true"],${AD_CONTAINER_SELECTOR}`,
   blockOwnerSelector:
     'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dt,dd,figcaption,div,section,article,header,footer,nav,main',
+  visibilityAttributes: ['style', 'class', 'hidden', 'open', 'aria-hidden'],
 } as const;
 
 export const READER_OPTIONS = {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type CacheEntry, cacheKey, readCache, readCaches, writeCache, writeCaches } from '@/src/services/cache';
+import { cacheKey, mergePageCache, readCache, writeCaches } from '@/src/services/cache';
 import { pairedProfile, readSettings, type Profile, type Settings } from '@/src/services/config';
 import { recordUsage } from '@/src/services/usage';
 import { LIMITS } from '@/src/shared/constants';
@@ -10,6 +10,7 @@ import type {
   TranslationProgress,
   UsageSummary,
 } from '@/src/shared/types';
+import { normalizePageCacheUrl } from '@/src/shared/urls';
 import { inputBudget } from './budget';
 import { translateBatch } from './model';
 import { translationPrompt } from './prompt';
@@ -34,6 +35,8 @@ export const startTaskSchema = z.object({
   mode: z.enum(['one_click', 'immersive']),
   units: z.array(unitSchema).min(1),
   force: z.boolean().default(false),
+  preference: z.string().optional(),
+  incremental: z.boolean().default(false),
   meta: metaSchema,
 });
 type Input = z.infer<typeof startTaskSchema>;
@@ -45,8 +48,11 @@ type Task = {
   spec?: {
     input: Input;
     preference: string;
-    key: string;
+    taskKey: string;
+    pageCacheKey: string;
+    meta?: { domain?: string; url?: string; title?: string };
     unitKeys: Record<string, string>;
+    cachedUnitIds: Set<string>;
     uncacheable: Set<string>;
     usage: UsageSummary[];
     limits: { entries: number; bytes: number };
@@ -81,7 +87,7 @@ function cloneProgress(progress: TranslationProgress): TranslationProgress {
 const terminalRetentionMs = 10 * 60 * 1000;
 
 function expireTask(id: string, task: Task) {
-  const key = task.spec?.key;
+  const key = task.spec?.taskKey;
   if (task.progress.status === 'completed' || task.progress.status === 'cancelled') delete task.spec;
   const generation = task.generation;
   setTimeout(() => {
@@ -98,7 +104,7 @@ function rememberTask(id: string, task: Task) {
 
 function runTask(id: string, task: Task, profile: Profile, units: Input['units']): void {
   const spec = task.spec!;
-  const { input, preference, key } = spec;
+  const { input, preference, taskKey } = spec;
   const budget = inputBudget(profile, input.mode, preference);
   const previous = { ...task.progress.results };
   const generation = ++task.generation;
@@ -138,7 +144,7 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
           failed: [],
         }
       : { status: 'running', total: 0, completed: 0, percent: 0, results: previous, failed: [] };
-  taskByKey.set(key, id);
+  taskByKey.set(taskKey, id);
   emitTaskEvent({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: cloneProgress(task.progress) });
   void runTranslation(
     units,
@@ -179,30 +185,27 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
       for (const unit of units) spec.uncacheable.delete(unit.id);
       for (const unitId of progress.uncacheable ?? []) spec.uncacheable.add(unitId);
       if (progress.status === 'completed') {
-        const cacheItems: Omit<CacheEntry, 'accessedAt' | 'size'>[] =
-          input.mode === 'one_click'
-            ? Object.entries(spec.unitKeys)
-                .filter(([unitId]) => !spec.uncacheable.has(unitId))
-                .map(([unitId, key]) => ({
-                  key,
-                  mode: input.mode,
-                  results: { value: results[unitId]! },
-                  domain: input.meta?.domain,
-                }))
-            : [];
-        const invalidate: string[] = [];
-        if (spec.uncacheable.size === 0) {
-          cacheItems.push({ key, mode: input.mode, results, usage: spec.usage, ...input.meta });
-        } else {
-          invalidate.push(key);
-          for (const id of spec.uncacheable) {
-            const unitKey = spec.unitKeys[id];
-            if (unitKey) invalidate.push(unitKey);
-          }
-        }
         task.saving = true;
         try {
-          await writeCaches(cacheItems, spec.limits, invalidate);
+          if (input.mode === 'one_click') {
+            const updates: Record<string, string> = {};
+            const deletes: string[] = [];
+            for (const [unitId, unitHash] of Object.entries(spec.unitKeys)) {
+              if (spec.uncacheable.has(unitId)) {
+                deletes.push(unitHash);
+              } else if (!spec.cachedUnitIds.has(unitId) && results[unitId] !== undefined) {
+                updates[unitHash] = results[unitId]!;
+              }
+            }
+            await mergePageCache(spec.pageCacheKey, updates, deletes, spec.limits, spec.meta, spec.usage);
+          } else {
+            const cacheItems =
+              spec.uncacheable.size === 0
+                ? [{ key: spec.pageCacheKey, mode: input.mode, results, usage: spec.usage, ...spec.meta }]
+                : [];
+            const invalidate = spec.uncacheable.size > 0 ? [spec.pageCacheKey] : [];
+            await writeCaches(cacheItems, spec.limits, invalidate);
+          }
         } catch {
           progress.error = '翻译完成，但无法保存缓存。';
         }
@@ -225,7 +228,7 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
     })
     .finally(() => {
       if (task.generation === generation) {
-        if (taskByKey.get(key) === id) taskByKey.delete(key);
+        if (taskByKey.get(taskKey) === id) taskByKey.delete(taskKey);
         expireTask(id, task);
       }
     });
@@ -236,74 +239,75 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
   const profile = settings.profiles.find((entry) => entry.id === settings.activeProfileId);
   if (!profile) throw new Error('请先在设置中配置供应商模型。');
   if (new Set(input.units.map((unit) => unit.id)).size !== input.units.length) throw new Error('内容标识重复。');
-  const preference = settings.translationPreference;
+  const preference = input.preference ?? settings.translationPreference;
   inputBudget(profile, input.mode, preference);
   const prompt = translationPrompt(input.mode, preference);
   const normalized = input.units.map((unit) => ({ ...unit, text: unit.text.replace(/\r\n?/g, '\n') }));
-  const key = await cacheKey(input.mode, normalized, prompt);
-  const existing = taskByKey.get(key);
+
+  const normalizedUrl = input.mode === 'one_click' ? normalizePageCacheUrl(input.meta?.url) : undefined;
+  const pageMeta = input.meta ? { ...input.meta, ...(normalizedUrl ? { url: normalizedUrl } : {}) } : undefined;
+  const pageUrlBucket = normalizedUrl ?? '__no_url__';
+  const taskKey =
+    input.mode === 'one_click'
+      ? await cacheKey('one_click', { pageUrl: pageUrlBucket, units: normalized }, prompt)
+      : await cacheKey('immersive', normalized, prompt);
+  const pageCacheKey =
+    input.mode === 'one_click' ? await cacheKey('one_click', { pageUrl: pageUrlBucket }, prompt) : taskKey;
+
+  const existing = taskByKey.get(taskKey);
   if (existing && active(tasks.get(existing))) return existing;
   const skipCache = input.force || (existing !== undefined && tasks.get(existing)?.progress.status === 'cancelled');
-  const cached = skipCache ? undefined : await readCache(key, input.meta);
-  const nowRunning = taskByKey.get(key);
-  if (nowRunning && active(tasks.get(nowRunning))) return nowRunning;
-  const id = crypto.randomUUID();
-  if (cached) {
-    await recordUsage(profile.model, 0, 0, false, true).catch(() => {});
-    rememberTask(id, {
-      controller: new AbortController(),
-      generation: 0,
-      progress: { status: 'completed', total: 0, completed: 0, results: cached.results, failed: [], fromCache: true },
-    });
-    return id;
-  }
+
   const unitKeys: Record<string, string> = {};
   const results: Record<string, string> = {};
-  if (input.mode === 'one_click') {
+  const cachedUnitIds = new Set<string>();
+
+  if (input.mode === 'immersive') {
+    const cached = skipCache ? undefined : await readCache(pageCacheKey, pageMeta);
+    const nowRunning = taskByKey.get(taskKey);
+    if (nowRunning && active(tasks.get(nowRunning))) return nowRunning;
+    if (cached) {
+      const id = crypto.randomUUID();
+      await recordUsage(profile.model, 0, 0, false, true).catch(() => {});
+      rememberTask(id, {
+        controller: new AbortController(),
+        generation: 0,
+        progress: { status: 'completed', total: 0, completed: 0, results: cached.results, failed: [], fromCache: true },
+      });
+      return id;
+    }
+  } else {
     await Promise.all(
       normalized.map(async (unit) => {
-        unitKeys[unit.id] = await cacheKey(
-          input.mode,
-          {
-            kind: unit.kind,
-            text: unit.text,
-            html: unit.html,
-          },
-          prompt,
-        );
+        unitKeys[unit.id] = await cacheKey('one_click', { kind: unit.kind, text: unit.text, html: unit.html }, prompt);
       }),
     );
-    if (!skipCache) {
-      const entries = await readCaches(Object.values(unitKeys));
+    const pageCache = skipCache ? undefined : await readCache(pageCacheKey, pageMeta);
+    const nowRunning = taskByKey.get(taskKey);
+    if (nowRunning && active(tasks.get(nowRunning))) return nowRunning;
+    if (pageCache) {
       for (const unit of input.units) {
-        const value = entries.get(unitKeys[unit.id]!)?.results.value;
+        const value = pageCache.results[unitKeys[unit.id]!];
         if (value !== undefined) {
           results[unit.id] = value;
-          delete unitKeys[unit.id];
+          cachedUnitIds.add(unit.id);
         }
       }
     }
   }
+
+  const id = crypto.randomUUID();
+  const remaining = input.units.filter((unit) => !(unit.id in results));
   if (Object.keys(results).length) await recordUsage(profile.model, 0, 0, false, true).catch(() => {});
-  const latestCache = skipCache ? undefined : await readCache(key, input.meta);
-  const afterBlocks = taskByKey.get(key);
-  if (afterBlocks && active(tasks.get(afterBlocks))) return afterBlocks;
-  if (latestCache) {
-    if (!Object.keys(results).length) await recordUsage(profile.model, 0, 0, false, true).catch(() => {});
+  if (!remaining.length) {
     rememberTask(id, {
       controller: new AbortController(),
       generation: 0,
-      progress: {
-        status: 'completed',
-        total: 0,
-        completed: 0,
-        results: latestCache.results,
-        failed: [],
-        fromCache: true,
-      },
+      progress: { status: 'completed', total: 0, completed: 0, results, failed: [], fromCache: true },
     });
     return id;
   }
+
   const limits = {
     entries: LIMITS.defaultCacheEntries,
     bytes: LIMITS.defaultCacheMegabytes * 1024 * 1024,
@@ -312,26 +316,26 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
     controller: new AbortController(),
     generation: 0,
     progress: { status: 'pending', total: 0, completed: 0, results, failed: [] },
-    spec: { input, preference, key, unitKeys, uncacheable: new Set(), usage: [], limits },
+    spec: {
+      input,
+      preference,
+      taskKey,
+      pageCacheKey,
+      meta: pageMeta,
+      unitKeys,
+      cachedUnitIds,
+      uncacheable: new Set(),
+      usage: [],
+      limits,
+    },
   };
-  const remaining = input.units.filter((unit) => !(unit.id in results));
-  const requestProfile = remaining.length ? pairedProfile(profile, settings) : profile;
+  const requestProfile = pairedProfile(profile, settings);
   tasks.set(id, task);
-  if (!remaining.length) {
-    try {
-      await writeCache(key, input.mode, results, task.spec!.limits, input.meta);
-    } catch {
-      /* 缓存不可用时仍展示已有译文。 */
-    }
-    task.progress = { status: 'completed', total: 0, completed: 0, results, failed: [], fromCache: true };
-    expireTask(id, task);
-  } else {
-    taskByKey.set(key, id);
-    setTimeout(() => {
-      if (task.controller.signal.aborted) return;
-      runTask(id, task, requestProfile, remaining);
-    }, 0);
-  }
+  taskByKey.set(taskKey, id);
+  setTimeout(() => {
+    if (task.controller.signal.aborted) return;
+    runTask(id, task, requestProfile, remaining);
+  }, 0);
   return id;
 }
 
