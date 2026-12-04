@@ -1,5 +1,7 @@
 import { JSDOM } from 'jsdom';
 import { describe, expect, it, vi } from 'vitest';
+import { translationMessages } from '@/src/core/prompt';
+import { parseTranslations } from '@/src/dom/response';
 import { applyTranslation, collectPageText, restoreTranslation } from '@/src/dom/collector';
 
 describe('page text', () => {
@@ -15,10 +17,14 @@ describe('page text', () => {
       event.preventDefault();
       clicked();
     });
-    expect(units.map((unit) => unit.text)).toEqual(['⟦SPARK_NODE_0⟧Hello ⟦SPARK_NODE_1⟧world⟦SPARK_NODE_2⟧', 'code']);
+    const wire = translationMessages('one_click', '', units)[1]!.content;
+    expect(wire).toContain('<p id="0">Hello <a id="0/1">world</a></p>');
+    expect(wire).not.toMatch(/href|private|SPARK_NODE/);
     expect(units[1]?.kind).toBe('code');
     const first = nodes.get('0')!;
-    expect(applyTranslation(first, '⟦SPARK_NODE_0⟧你好 ⟦SPARK_NODE_1⟧世界⟦SPARK_NODE_2⟧')).toBe(true);
+    const results = parseTranslations('{"id":"0/1","value":"世界"}\n{"id":"0","value":"你好 "}', units);
+    expect(applyTranslation(first, results.get('0')!)).toBe(true);
+    expect(dom.window.document.querySelector('p')?.textContent).toBe('你好 世界');
     expect(dom.window.document.querySelector('a')?.getAttribute('href')).toBe('/docs');
     link.dispatchEvent(new dom.window.MouseEvent('click', { cancelable: true }));
     expect(clicked).toHaveBeenCalledOnce();
@@ -28,11 +34,51 @@ describe('page text', () => {
     expect(dom.window.document.querySelector('p')?.textContent).toBe('Hello changed by page');
   });
 
+  it('addresses text on both sides of nested tags and escapes HTML-looking text', () => {
+    const dom = new JSDOM(
+      '<p class="secret">Read <strong><a href="/private">guide</a></strong> &lt;x&gt;.<span hidden>hidden</span></p>',
+    );
+    globalThis.NodeFilter = dom.window.NodeFilter;
+    const { units, nodes } = collectPageText(dom.window.document);
+    const html = translationMessages('one_click', '', units)[1]!.content;
+    expect(html).toContain('<span id="0">Read </span>');
+    expect(html).toContain('<a id="0/1">guide</a>');
+    expect(html).toContain('<span id="0/2"> &lt;x&gt;.</span>');
+    expect(html).not.toMatch(/private|secret|hidden/);
+    const result = parseTranslations('{"id":"0/2","value":"。"}\n{"id":"0","value":"阅读"}', units);
+    expect(applyTranslation(nodes.get('0')!, result.get('0')!)).toBe(true);
+    expect(dom.window.document.querySelector('p')!.textContent).toBe('阅读guide。hidden');
+  });
+
+  it('keeps model-only wrappers out of the live DOM during collection, translation and restoration', () => {
+    const { window } = new JSDOM('<p>Read <a href="/docs">the guide</a> today</p>');
+    globalThis.NodeFilter = window.NodeFilter;
+    const paragraph = window.document.querySelector('p')!;
+    const observer = new window.MutationObserver(() => {});
+    observer.observe(window.document.body, { childList: true, attributes: true, subtree: true });
+
+    const { units, nodes } = collectPageText(window.document);
+    const html = translationMessages('one_click', '', units)[1]!.content;
+    expect(html).toContain('<span id="0">Read </span>');
+    expect(html).toContain('<span id="0/2"> today</span>');
+    const result = parseTranslations(
+      '{"id":"0","value":"阅读"}\n{"id":"0/1","value":"指南"}\n{"id":"0/2","value":"（今天）"}',
+      units,
+    );
+    const snapshot = nodes.get('0')!;
+    expect(applyTranslation(snapshot, result.get('0')!)).toBe(true);
+    expect(paragraph.innerHTML).toBe('阅读<a href="/docs">指南</a>（今天）');
+    expect(restoreTranslation(snapshot)).toBe(true);
+    expect(paragraph.innerHTML).toBe('Read <a href="/docs">the guide</a> today');
+    expect(observer.takeRecords()).toHaveLength(0);
+    observer.disconnect();
+  });
+
   it('skips code blocks when translateCodeBlocks is false', () => {
     const dom = new JSDOM('<body><p>Hello</p><pre><code>const x = 1;</code></pre></body>');
     globalThis.NodeFilter = dom.window.NodeFilter;
     const { units } = collectPageText(dom.window.document, { translateCodeBlocks: false });
-    expect(units).toEqual([{ id: '0', text: 'Hello', kind: 'text' }]);
+    expect(units).toEqual([{ id: '0', text: 'Hello', kind: 'text', html: '<p id="0">Hello</p>' }]);
   });
 
   it('translates highlighted code only when all node markers and originals match', () => {
@@ -44,8 +90,8 @@ describe('page text', () => {
     expect(units).toHaveLength(1);
     expect(units[0]?.kind).toBe('code');
     const snapshot = nodes.get('0')!;
-    const translated = '⟦SPARK_NODE_0⟧const name = ⟦SPARK_NODE_1⟧`艾达`⟦SPARK_NODE_2⟧; // 你好⟦SPARK_NODE_3⟧';
-    expect(applyTranslation(snapshot, translated.replace('⟦SPARK_NODE_2⟧', ''))).toBe(false);
+    const translated = JSON.stringify(['const name = ', '`艾达`', '; // 你好']);
+    expect(applyTranslation(snapshot, JSON.stringify(['missing segments']))).toBe(false);
     expect(dom.window.document.querySelector('code')?.textContent).toBe('const name = `Ada`; // hello');
     expect(applyTranslation(snapshot, translated)).toBe(true);
     expect(dom.window.document.querySelectorAll('code span')).toHaveLength(3);
@@ -56,12 +102,14 @@ describe('page text', () => {
     expect(snapshot.parts![0]!.node.data).toBe('const name = ');
   });
 
-  it('leaves code blocks with protected descendants untouched', () => {
+  it('skips protected descendants inside code blocks individually without dropping the rest', () => {
     const dom = new JSDOM('<body><pre><code>const <span translate="no">name</span> = "Ada";</code></pre></body>');
     globalThis.NodeFilter = dom.window.NodeFilter;
     const result = collectPageText(dom.window.document);
-    expect(result.units).toEqual([]);
-    expect(result.unsupportedCodeBlocks).toBe(1);
+    expect(result.units).toHaveLength(1);
+    expect(result.units[0]?.kind).toBe('code');
+    expect(result.units[0]?.text).toBe(JSON.stringify(['const ', ' = "Ada";']));
+    expect(result.units[0]?.html).not.toContain('name');
   });
 
   it('skips editable regions but includes explicitly non-editable text', () => {
@@ -80,7 +128,7 @@ describe('page text', () => {
     expect(collectPageText(dom.window.document).units.map((unit) => unit.text)).toEqual(['Docs', 'Core article text']);
   });
 
-  it('splits rehype-pretty-code blocks per line, skips punctuation/blank lines, detects plaintext vs js, and keeps block comments together', () => {
+  it('splits multi-line code blocks per line and skips whitespace-only lines', () => {
     const html = `<body>
       <figure data-rehype-pretty-code-figure="">
         <div class="code-block-wrapper">
@@ -101,17 +149,36 @@ describe('page text', () => {
     globalThis.NodeFilter = dom.window.NodeFilter;
     const { units } = collectPageText(dom.window.document);
 
-    expect(units).toEqual([
-      { id: '0', text: '# @researcher (sandbox-1)', kind: 'text' },
-      { id: '1', text: '-> grep("retry", "src/webhooks/")', kind: 'text' },
-      { id: '2', text: '# @builder (worktree-2): checks board mid-task', kind: 'text' },
-      {
-        id: '3',
-        text: '⟦SPARK_NODE_0⟧/* multi-line⟦SPARK_NODE_1⟧   block comment */⟦SPARK_NODE_2⟧',
-        kind: 'code',
-        lang: 'js',
-      },
-      { id: '4', text: 'const x = 1; // greeting', kind: 'code', lang: 'js' },
+    expect(units.map(({ id, text, kind }) => ({ id, text, kind }))).toEqual([
+      { id: '0', text: '# @researcher (sandbox-1)', kind: 'code' },
+      { id: '1', text: '-> grep("retry", "src/webhooks/")', kind: 'code' },
+      { id: '2', text: '...', kind: 'code' },
+      { id: '3', text: '# @builder (worktree-2): checks board mid-task', kind: 'code' },
+      { id: '4', text: '/* multi-line', kind: 'code' },
+      { id: '5', text: '   block comment */', kind: 'code' },
+      { id: '6', text: 'const x = 1; // greeting', kind: 'code' },
+      { id: '7', text: '}', kind: 'code' },
     ]);
+  });
+
+  it('collects inline code, standalone URLs, and numeric/symbol text nodes for the LLM, while skipping whitespace-only pages', () => {
+    const dom = new JSDOM(
+      '<body><p>Run <code>/swarm Add retries</code> now</p><p>https://example.com/docs</p><p>42</p><p>---</p></body>',
+    );
+    globalThis.NodeFilter = dom.window.NodeFilter;
+    const { units } = collectPageText(dom.window.document);
+    expect(units.map((unit) => unit.text)).toEqual([
+      JSON.stringify(['Run ', '/swarm Add retries', ' now']),
+      'https://example.com/docs',
+      '42',
+      '---',
+    ]);
+    expect(units[0]?.html).toContain('<code id="1">/swarm Add retries</code>');
+    expect(translationMessages('one_click', '', units)[1]?.content).toContain(
+      '<code id="0/1">/swarm Add retries</code>',
+    );
+
+    const blankDom = new JSDOM('<body><p>   \n  </p><pre><code>  \n </code></pre></body>');
+    expect(collectPageText(blankDom.window.document).units).toEqual([]);
   });
 });

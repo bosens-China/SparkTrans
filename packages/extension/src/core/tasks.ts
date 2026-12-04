@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { cacheKey, readCache, readCaches, writeCache, writeCaches } from '@/src/services/cache';
+import { type CacheEntry, cacheKey, readCache, readCaches, writeCache, writeCaches } from '@/src/services/cache';
 import { pairedProfile, readSettings, type Profile, type Settings } from '@/src/services/config';
 import { recordUsage } from '@/src/services/usage';
 import { LIMITS } from '@/src/shared/constants';
@@ -19,7 +19,8 @@ const unitSchema = z.object({
   id: z.string(),
   text: z.string(),
   kind: z.enum(['text', 'code']),
-  lang: z.string().optional(),
+  html: z.string().optional(),
+  grouped: z.boolean().optional(),
 });
 const metaSchema = z
   .object({
@@ -40,17 +41,19 @@ type Task = {
   controller: AbortController;
   progress: TranslationProgress;
   generation: number;
+  saving?: boolean;
   spec?: {
     input: Input;
     preference: string;
     key: string;
     unitKeys: Record<string, string>;
+    uncacheable: Set<string>;
     usage: UsageSummary[];
     limits: { entries: number; bytes: number };
   };
 };
 const tasks = new Map<string, Task>();
-const running = new Map<string, string>();
+const taskByKey = new Map<string, string>();
 const active = (task?: Task) => task?.progress.status === 'pending' || task?.progress.status === 'running';
 type TaskEventListener = (event: TaskPushEvent) => void;
 const listeners = new Set<TaskEventListener>();
@@ -71,16 +74,20 @@ function cloneProgress(progress: TranslationProgress): TranslationProgress {
     ...(progress.streaming ? { streaming: { ...progress.streaming } } : {}),
     failed: [...progress.failed],
     ...(progress.oversized ? { oversized: [...progress.oversized] } : {}),
+    ...(progress.uncacheable ? { uncacheable: [...progress.uncacheable] } : {}),
   };
 }
 
 const terminalRetentionMs = 10 * 60 * 1000;
 
 function expireTask(id: string, task: Task) {
+  const key = task.spec?.key;
   if (task.progress.status === 'completed' || task.progress.status === 'cancelled') delete task.spec;
   const generation = task.generation;
   setTimeout(() => {
-    if (task.generation === generation && !active(task)) tasks.delete(id);
+    if (task.generation !== generation || active(task)) return;
+    tasks.delete(id);
+    if (key && taskByKey.get(key) === id) taskByKey.delete(key);
   }, terminalRetentionMs);
 }
 
@@ -131,7 +138,7 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
           failed: [],
         }
       : { status: 'running', total: 0, completed: 0, percent: 0, results: previous, failed: [] };
-  running.set(key, id);
+  taskByKey.set(key, id);
   emitTaskEvent({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: cloneProgress(task.progress) });
   void runTranslation(
     units,
@@ -151,7 +158,6 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
       task.progress = withUnitMetrics(clamped, mergedResults);
     },
     profile.maxConcurrency,
-    profile.requestTimeout,
     input.mode,
     input.units,
     (delta) => {
@@ -170,30 +176,36 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
     .then(async (progress) => {
       if (task.generation !== generation) return;
       const results = { ...previous, ...progress.results };
-      const meta = input.meta;
-      const cacheItems: {
-        key: string;
-        mode: Input['mode'];
-        results: Record<string, string>;
-        usage?: UsageSummary[];
-        domain?: string;
-        url?: string;
-        title?: string;
-      }[] =
-        input.mode === 'one_click'
-          ? Object.entries(progress.results).map(([unitId, value]) => ({
-              key: spec.unitKeys[unitId]!,
-              mode: input.mode,
-              results: { value },
-              domain: meta?.domain,
-            }))
-          : [];
-      if (progress.status === 'completed')
-        cacheItems.push({ key, mode: input.mode, results, usage: spec.usage, ...meta });
-      try {
-        await writeCaches(cacheItems, spec.limits);
-      } catch {
-        if (progress.status === 'completed') progress.error = '翻译完成，但无法保存缓存。';
+      for (const unit of units) spec.uncacheable.delete(unit.id);
+      for (const unitId of progress.uncacheable ?? []) spec.uncacheable.add(unitId);
+      if (progress.status === 'completed') {
+        const cacheItems: Omit<CacheEntry, 'accessedAt' | 'size'>[] =
+          input.mode === 'one_click'
+            ? Object.entries(spec.unitKeys)
+                .filter(([unitId]) => !spec.uncacheable.has(unitId))
+                .map(([unitId, key]) => ({
+                  key,
+                  mode: input.mode,
+                  results: { value: results[unitId]! },
+                  domain: input.meta?.domain,
+                }))
+            : [];
+        const invalidate: string[] = [];
+        if (spec.uncacheable.size === 0) {
+          cacheItems.push({ key, mode: input.mode, results, usage: spec.usage, ...input.meta });
+        } else {
+          invalidate.push(key);
+          for (const id of spec.uncacheable) {
+            const unitKey = spec.unitKeys[id];
+            if (unitKey) invalidate.push(unitKey);
+          }
+        }
+        task.saving = true;
+        try {
+          await writeCaches(cacheItems, spec.limits, invalidate);
+        } catch {
+          progress.error = '翻译完成，但无法保存缓存。';
+        }
       }
       if (task.generation === generation) {
         task.progress = withUnitMetrics(progress, results);
@@ -213,7 +225,7 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
     })
     .finally(() => {
       if (task.generation === generation) {
-        if (running.get(key) === id) running.delete(key);
+        if (taskByKey.get(key) === id) taskByKey.delete(key);
         expireTask(id, task);
       }
     });
@@ -229,10 +241,11 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
   const prompt = translationPrompt(input.mode, preference);
   const normalized = input.units.map((unit) => ({ ...unit, text: unit.text.replace(/\r\n?/g, '\n') }));
   const key = await cacheKey(input.mode, normalized, prompt);
-  const existing = running.get(key);
+  const existing = taskByKey.get(key);
   if (existing && active(tasks.get(existing))) return existing;
-  const cached = input.force ? undefined : await readCache(key, input.meta);
-  const nowRunning = running.get(key);
+  const skipCache = input.force || (existing !== undefined && tasks.get(existing)?.progress.status === 'cancelled');
+  const cached = skipCache ? undefined : await readCache(key, input.meta);
+  const nowRunning = taskByKey.get(key);
   if (nowRunning && active(tasks.get(nowRunning))) return nowRunning;
   const id = crypto.randomUUID();
   if (cached) {
@@ -251,22 +264,29 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
       normalized.map(async (unit) => {
         unitKeys[unit.id] = await cacheKey(
           input.mode,
-          { kind: unit.kind, text: unit.text, lang: unit.kind === 'code' ? (unit.lang ?? null) : undefined },
+          {
+            kind: unit.kind,
+            text: unit.text,
+            html: unit.html,
+          },
           prompt,
         );
       }),
     );
-    if (!input.force) {
+    if (!skipCache) {
       const entries = await readCaches(Object.values(unitKeys));
       for (const unit of input.units) {
         const value = entries.get(unitKeys[unit.id]!)?.results.value;
-        if (value !== undefined) results[unit.id] = value;
+        if (value !== undefined) {
+          results[unit.id] = value;
+          delete unitKeys[unit.id];
+        }
       }
     }
   }
   if (Object.keys(results).length) await recordUsage(profile.model, 0, 0, false, true).catch(() => {});
-  const latestCache = input.force ? undefined : await readCache(key, input.meta);
-  const afterBlocks = running.get(key);
+  const latestCache = skipCache ? undefined : await readCache(key, input.meta);
+  const afterBlocks = taskByKey.get(key);
   if (afterBlocks && active(tasks.get(afterBlocks))) return afterBlocks;
   if (latestCache) {
     if (!Object.keys(results).length) await recordUsage(profile.model, 0, 0, false, true).catch(() => {});
@@ -292,7 +312,7 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
     controller: new AbortController(),
     generation: 0,
     progress: { status: 'pending', total: 0, completed: 0, results, failed: [] },
-    spec: { input, preference, key, unitKeys, usage: [], limits },
+    spec: { input, preference, key, unitKeys, uncacheable: new Set(), usage: [], limits },
   };
   const remaining = input.units.filter((unit) => !(unit.id in results));
   const requestProfile = remaining.length ? pairedProfile(profile, settings) : profile;
@@ -306,15 +326,9 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
     task.progress = { status: 'completed', total: 0, completed: 0, results, failed: [], fromCache: true };
     expireTask(id, task);
   } else {
-    running.set(key, id);
+    taskByKey.set(key, id);
     setTimeout(() => {
-      if (task.controller.signal.aborted) {
-        task.progress = { ...task.progress, status: 'cancelled' };
-        emitTaskEvent({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: cloneProgress(task.progress) });
-        if (running.get(key) === id) running.delete(key);
-        expireTask(id, task);
-        return;
-      }
+      if (task.controller.signal.aborted) return;
       runTask(id, task, requestProfile, remaining);
     }, 0);
   }
@@ -344,7 +358,11 @@ export function getTaskEvent(id: string): StateSnapshotEvent | undefined {
 }
 export function cancelTask(id: string): boolean {
   const task = tasks.get(id);
-  if (!task || !active(task)) return false;
+  if (!task || !active(task) || task.saving) return false;
+  task.generation++;
   task.controller.abort();
+  task.progress = { status: 'cancelled', total: task.progress.total, completed: 0, results: {}, failed: [] };
+  emitTaskEvent({ type: 'TASK_SNAPSHOT', taskId: id, snapshot: cloneProgress(task.progress) });
+  expireTask(id, task);
   return true;
 }

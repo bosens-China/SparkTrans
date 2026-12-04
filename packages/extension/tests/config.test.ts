@@ -17,6 +17,7 @@ it('keeps older profiles, strips removed fields, and fills new settings with saf
     id: 'p',
     apiKey: 'test-key',
     model: 'm',
+    maxConcurrency: 9,
     requestTimeout: 60,
     temperature: 0.3,
   });
@@ -50,8 +51,20 @@ it('requires contextLength when validating a new or edited supplier profile', ()
     apiKey: '',
     model: 'm',
     contextLength: 128000,
+    maxConcurrency: 20,
   });
   expect(valid.success).toBe(true);
+
+  const zeroConcurrency = requiredContextProfileSchema.safeParse({
+    id: 'p',
+    name: 'Test',
+    baseUrl: 'https://example.com/v1',
+    apiKey: '',
+    model: 'm',
+    contextLength: 128000,
+    maxConcurrency: 0,
+  });
+  expect(zeroConcurrency.success).toBe(false);
 });
 
 it('serializes concurrent settings changes so neither one is lost', async () => {

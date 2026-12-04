@@ -15,12 +15,11 @@ describe('runTranslation', () => {
       35,
       async (batch) => {
         if (batch[0]?.kind === 'code') throw new Error('network');
-        return JSON.stringify({ id: batch[0]?.id, translation: '你好' });
+        return JSON.stringify({ id: batch[0]?.id, value: '你好' });
       },
       controller.signal,
       () => {},
       3,
-      60,
       'one_click',
     );
     expect(result.status).toBe('partial_failed');
@@ -40,12 +39,11 @@ describe('runTranslation', () => {
         peak = Math.max(peak, active);
         await new Promise((resolve) => setTimeout(resolve, 5));
         active--;
-        return batch.map((item) => JSON.stringify({ id: item.id, translation: '译文' })).join('\n');
+        return batch.map((item) => JSON.stringify({ id: item.id, value: '译文' })).join('\n');
       },
       new AbortController().signal,
       () => {},
       3,
-      60,
       'one_click',
     );
     expect(result.status).toBe('completed');
@@ -75,12 +73,11 @@ describe('runTranslation', () => {
       200,
       async () => {
         if (++attempts === 1) throw Object.assign(new Error('rate limited'), { status: 429 });
-        return '{"id":"a","translation":"你好"}';
+        return '{"id":"a","value":"你好"}';
       },
       new AbortController().signal,
       () => {},
       3,
-      60,
       'one_click',
     );
     expect(attempts).toBe(2);
@@ -109,7 +106,6 @@ describe('runTranslation', () => {
         if (typeof p.percent === 'number') percents.push(p.percent);
       },
       3,
-      60,
       'immersive',
     );
     expect(translate).toHaveBeenCalledOnce();
@@ -135,8 +131,8 @@ describe('runTranslation', () => {
       many,
       500,
       async (_batch, _signal, onText) => {
-        onText('{"id":"0","translation":"第一段"}\n{"id":"1","translation":"第');
-        return '{"id":"0","translation":"第一段"}\n{"id":"1","translation":"第二段"}';
+        onText('{"id":"0","value":"第一段"}\n{"id":"1","value":"第');
+        return '{"id":"0","value":"第一段"}\n{"id":"1","value":"第二段"}';
       },
       new AbortController().signal,
       (p) => {
@@ -148,7 +144,6 @@ describe('runTranslation', () => {
         });
       },
       3,
-      60,
       'one_click',
     );
     expect(
@@ -173,14 +168,13 @@ describe('runTranslation', () => {
       500,
       async (_batch, _signal, onText) => {
         onText('{"id":"0","skip":true}');
-        return '{"id":"0","skip":true}\n{"id":"1","translation":"第二段"}';
+        return '{"id":"0","skip":true}\n{"id":"1","value":"第二段"}';
       },
       new AbortController().signal,
       (p) => {
         snapshots.push({ unitCompleted: p.unitCompleted, percent: p.percent, streaming: p.streaming });
       },
       3,
-      60,
       'one_click',
     );
     expect(
@@ -205,15 +199,14 @@ describe('runTranslation', () => {
       many,
       500,
       async (_batch, _signal, onText) => {
-        onText('{"id":"0","trans', '{"id":"0","trans');
-        onText('{"id":"0","translation":"一"}\n{"id":"1",', 'lation":"一"}\n{"id":"1",');
-        onText('{"id":"0","translation":"一"}\n{"id":"1","skip":true}', '"skip":true}');
-        return '{"id":"0","translation":"一"}\n{"id":"1","skip":true}';
+        onText('{"id":"0","val', '{"id":"0","val');
+        onText('{"id":"0","value":"一"}\n{"id":"1",', 'ue":"一"}\n{"id":"1",');
+        onText('{"id":"0","value":"一"}\n{"id":"1","skip":true}', '"skip":true}');
+        return '{"id":"0","value":"一"}\n{"id":"1","skip":true}';
       },
       new AbortController().signal,
       () => {},
       3,
-      60,
       'one_click',
       many,
       (delta) => {
@@ -249,10 +242,10 @@ describe('runTranslation', () => {
         attempts++;
         if (attempts === 1) {
           // Sparse output skips id "0" and jumps directly to id "1" -> position 2/3 (67%), then fails with 429
-          onText('{"id":"1","translation":"翻译我"}\n', '{"id":"1","translation":"翻译我"}\n');
+          onText('{"id":"1","value":"翻译我"}\n', '{"id":"1","value":"翻译我"}\n');
           throw Object.assign(new Error('rate limited'), { status: 429 });
         }
-        return '{"id":"1","translation":"翻译我"}';
+        return '{"id":"1","value":"翻译我"}';
       },
       new AbortController().signal,
       (p) => {
@@ -260,7 +253,6 @@ describe('runTranslation', () => {
         if (typeof p.unitCompleted === 'number') unitCompletedHistory.push(p.unitCompleted);
       },
       3,
-      60,
       'one_click',
     );
 
@@ -292,5 +284,31 @@ describe('runTranslation', () => {
     expect(result.status).toBe('failed');
     expect(result.failed).toEqual(['a', 'b']);
     expect(result.error).toContain('API Key');
+  });
+
+  it('marks blank batch responses as uncacheable', async () => {
+    const result = await runTranslation(
+      [units[0]!],
+      200,
+      async () => '   \n',
+      new AbortController().signal,
+      () => {},
+      1,
+      'one_click',
+    );
+    expect(result.status).toBe('completed');
+    expect(result.results).toEqual({ a: 'Hello' });
+    expect(result.uncacheable).toEqual(['a']);
+
+    const nonBlank = await runTranslation(
+      [units[0]!],
+      200,
+      async () => '{"id":"a","value":"你好"}',
+      new AbortController().signal,
+      () => {},
+      1,
+      'one_click',
+    );
+    expect(nonBlank.uncacheable).toBeUndefined();
   });
 });

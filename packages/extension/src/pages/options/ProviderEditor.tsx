@@ -115,8 +115,8 @@ export function ProviderEditor({
       const errors: Record<string, string> = {
         contextLength: '必须填写有效的上下文长度（至少 256 Token），否则会影响整篇与分段切分预算。',
         temperature: 'Temperature 须为 0–2，或留空使用模型默认值。',
-        maxConcurrency: '最大并发数须为 1–8。',
-        requestTimeout: '单块超时须为 5–600 秒。',
+        maxConcurrency: '最大并发数须为不小于 1 的整数。',
+        requestTimeout: '流式响应空闲超时须为 5–600 秒。',
       };
       onNotify(
         typeof field === 'string' && errors[field]
@@ -292,13 +292,12 @@ export function ProviderEditor({
                 <Input
                   type="number"
                   min={LIMITS.maxConcurrencyMin}
-                  max={LIMITS.maxConcurrencyMax}
                   value={editingProfile.maxConcurrency}
                   onChange={(e) => updateField('maxConcurrency', Number(e.target.value))}
                 />
               </label>
               <label className="grid gap-2 text-xs font-medium text-[var(--text)]">
-                <span>单批超时（秒）</span>
+                <span>流式响应空闲超时（秒）</span>
                 <Input
                   type="number"
                   min={LIMITS.requestTimeoutMin}

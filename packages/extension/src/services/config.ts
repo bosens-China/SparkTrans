@@ -19,12 +19,7 @@ export const profileSchema = z.object({
     .max(LIMITS.temperatureMax)
     .nullable()
     .default(LIMITS.defaultTemperature),
-  maxConcurrency: z
-    .number()
-    .int()
-    .min(LIMITS.maxConcurrencyMin)
-    .max(LIMITS.maxConcurrencyMax)
-    .default(LIMITS.defaultMaxConcurrency),
+  maxConcurrency: z.number().int().min(LIMITS.maxConcurrencyMin).default(LIMITS.defaultMaxConcurrency),
   requestTimeout: z
     .number()
     .int()

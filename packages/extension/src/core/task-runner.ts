@@ -1,4 +1,4 @@
-import { JsonlTranslationStream, parseTranslations } from '@/src/dom/response';
+import { hasTranslationContent, JsonlTranslationStream, parseTranslations } from '@/src/dom/response';
 import { LIMITS, TIMINGS } from '@/src/shared/constants';
 import type { TaskDeltaEvent, TranslationMode, TranslationProgress, Unit } from '@/src/shared/types';
 import { partitionUnits } from './chunks';
@@ -10,10 +10,8 @@ export type BatchTranslator = (
 ) => Promise<string>;
 
 function failure(error: unknown): { retry: boolean; fatal: boolean; message: string } {
-  if (error instanceof Error && error.message.includes('代码结构'))
-    return { retry: false, fatal: false, message: '代码结构发生变化，已保留原文。' };
-  if (error instanceof Error && error.message.includes('节点标记'))
-    return { retry: false, fatal: false, message: '页面节点标记不完整，已保留原文。' };
+  if (error instanceof DOMException && error.name === 'TimeoutError')
+    return { retry: true, fatal: false, message: error.message };
   const status =
     typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number'
       ? error.status
@@ -59,7 +57,6 @@ export async function runTranslation(
   signal: AbortSignal,
   update: (progress: TranslationProgress) => void,
   maxConcurrency: number = LIMITS.defaultMaxConcurrency,
-  timeoutSeconds: number = LIMITS.defaultRequestTimeout,
   mode: TranslationMode = 'one_click',
   articleUnits = units,
   onDelta?: (delta: Omit<TaskDeltaEvent, 'type' | 'taskId'>) => void,
@@ -88,6 +85,7 @@ export async function runTranslation(
   const completedBatchChars = new Set<number>();
   const streamingBatchChars = new Map<number, number>();
   const batchHighWater = new Map<number, number>();
+  const uncacheable = new Set<string>();
   let maxPercent = 0;
 
   const syncMetrics = (finalizing = false) => {
@@ -137,13 +135,12 @@ export async function runTranslation(
       const unitIndexInBatch = new Map(batch.map((unit, index) => [unit.id, index]));
       let finished = false;
       for (let attempt = 0; attempt < TIMINGS.maxRetryAttempts && !signal.aborted; attempt++) {
-        const timeout = AbortSignal.timeout(timeoutSeconds * 1000);
         const stream = mode === 'one_click' ? new JsonlTranslationStream(batch) : null;
         let lastImmersiveEmitAt = 0;
         for (const unit of batch) delete progress.streaming![unit.id];
         streamingBatchChars.delete(batchIndex);
         try {
-          const response = await translate(batch, AbortSignal.any([signal, timeout]), (text, delta) => {
+          const response = await translate(batch, signal, (text, delta) => {
             if (mode === 'immersive') {
               progress.streaming![batch[0]!.id] = text;
               for (const unit of batch.slice(1)) progress.streaming![unit.id] = '';
@@ -190,6 +187,9 @@ export async function runTranslation(
           if (signal.aborted) break;
           const deltaResults: Record<string, string> = {};
           if (mode === 'immersive') {
+            if (!response.trim()) {
+              for (const unit of batch) uncacheable.add(unit.id);
+            }
             const hasNextBatch = batch.at(-1)?.id !== articleUnits.at(-1)?.id;
             const normalized =
               hasNextBatch && response && !response.endsWith('\n\n')
@@ -204,6 +204,9 @@ export async function runTranslation(
               deltaResults[unit.id] = '';
             }
           } else {
+            if (!hasTranslationContent(response)) {
+              for (const unit of batch) uncacheable.add(unit.id);
+            }
             for (const [id, value] of parseTranslations(response, batch)) {
               progress.results[id] = value;
               deltaResults[id] = value;
@@ -229,7 +232,7 @@ export async function runTranslation(
           break;
         } catch (error) {
           if (signal.aborted) break;
-          const info = timeout.aborted ? { retry: true, fatal: false, message: '请求超时，请重试。' } : failure(error);
+          const info = failure(error);
           progress.error = info.message;
           if (info.fatal) fatal = true;
           if (!info.retry || attempt === TIMINGS.maxRetryAttempts - 1) break;
@@ -268,6 +271,8 @@ export async function runTranslation(
         ? 'partial_failed'
         : 'completed';
   if (progress.status === 'completed') delete progress.error;
+  if (uncacheable.size > 0) progress.uncacheable = [...uncacheable];
+  else delete progress.uncacheable;
   syncMetrics(true);
   report();
   return progress;

@@ -41,22 +41,21 @@ export function TranslatePage({ settings, saving, onUpdateCodeBlocks, onNotify }
       <SectionList>
         <ListRow
           icon={<CodeIcon className="h-4 w-4" />}
-          title="翻译代码块中的注释与字符串"
+          title="翻译代码块中的自然语言"
           description={
             <>
               <StatusDot active={settings.translateCodeBlocks} />
-              <span>开启时翻译 &lt;pre&gt; 代码块内的自然语言，并在回填前校验代码语法结构安全。</span>
+              <span>开启时将 &lt;pre&gt; 代码块一并交给模型，由模型自行翻译其中的注释、字符串与自然语言指令。</span>
             </>
           }
           right={
             <Switch
               checked={settings.translateCodeBlocks}
               disabled={saving}
-              ariaLabel="翻译代码块中的注释与字符串"
+              ariaLabel="翻译代码块中的自然语言"
               onCheckedChange={(checked) =>
                 void onUpdateCodeBlocks(checked).then((ok) => {
-                  if (ok)
-                    onNotify(checked ? '已开启代码块注释与字符串翻译。' : '已关闭代码块注释与字符串翻译。', 'success');
+                  if (ok) onNotify(checked ? '已开启代码块自然语言翻译。' : '已关闭代码块自然语言翻译。', 'success');
                 })
               }
             />

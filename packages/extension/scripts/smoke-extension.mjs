@@ -1,3 +1,4 @@
+import { JSDOM } from 'jsdom';
 import { chromium } from 'playwright-core';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -33,7 +34,16 @@ const server = http.createServer((request, response) => {
   request.on('end', () => {
     calls++;
     const input = JSON.parse(body);
-    const items = JSON.parse(input.messages.at(-1).content).items;
+    const doc = JSDOM.fragment(input.messages.at(-1).content);
+    const items = [...doc.querySelectorAll('[id]')]
+      .map((element) => ({
+        id: element.id,
+        text: [...element.childNodes]
+          .filter((node) => node.nodeType === 3)
+          .map((node) => node.textContent)
+          .join(''),
+      }))
+      .filter((item) => item.text.trim());
     const hasCode = items.some((item) => item.text.startsWith('//'));
     if (hasCode && failSecondBatch) {
       response.writeHead(503, { 'content-type': 'application/json' });
@@ -41,9 +51,7 @@ const server = http.createServer((request, response) => {
       return;
     }
     const content = items
-      .map(({ id, text }) =>
-        JSON.stringify({ id, translation: text.startsWith('//') ? `// ${translation}` : translation }),
-      )
+      .map(({ id, text }) => JSON.stringify({ id, value: text.startsWith('//') ? `// ${translation}` : translation }))
       .join('\n');
     const chunk = {
       id: 'test',

@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import 'fake-indexeddb/auto';
 import type { AddressInfo } from 'node:net';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { translateBatch, translationPrompt } from '@/src/core/model';
 import { listUsage } from '@/src/services/usage';
 
@@ -66,7 +66,8 @@ it('builds two distinct Chinese system prompts for one_click and immersive modes
   const immersive = translationPrompt('immersive', '翻译为英文');
   expect(oneClick).toContain('<user>\n翻译为英文\n</user>');
   expect(oneClick).toContain('JSON Lines');
-  expect(oneClick).toContain('⟦SPARK_NODE_n⟧');
+  expect(oneClick).toContain('简化 HTML');
+  expect(oneClick).toContain('{"id":"0","value":"..."}');
   expect(immersive).toContain('<user>\n翻译为英文\n</user>');
   expect(immersive).toContain('Markdown');
   expect(immersive).not.toContain('JSON Lines');
@@ -127,3 +128,70 @@ it('retries without stream usage options when a compatible server rejects them',
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+it.each(['active', 'no headers', 'stalled', 'cancelled'] as const)(
+  'measures SSE inactivity for a %s connection',
+  async (scenario) => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    let requests = 0;
+    const encoder = new TextEncoder();
+    vi.stubGlobal('fetch', (_input: unknown, init: RequestInit) => {
+      requests++;
+      const signal = init.signal!;
+      if (scenario === 'no headers') {
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          signal.addEventListener('abort', () => stream.error(signal.reason), { once: true });
+          setTimeout(() => stream.enqueue(encoder.encode(': heartbeat\n\n')), 40_000);
+          if (scenario === 'active') {
+            setTimeout(() => {
+              stream.enqueue(
+                encoder.encode(
+                  'data: {"choices":[{"index":0,"delta":{"content":"你好"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+                ),
+              );
+              stream.close();
+            }, 80_000);
+          }
+        },
+      });
+      return Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } }));
+    });
+    try {
+      const result = translateBatch(
+        {
+          id: 'test',
+          name: 'test',
+          model: 'test',
+          provider: 'custom',
+          baseUrl: 'http://localhost/v1',
+          apiKey: '',
+          temperature: null,
+          maxConcurrency: 1,
+          requestTimeout: 60,
+        },
+        'immersive',
+        '',
+        [{ id: '0', text: 'Hello', kind: 'text' }],
+        controller.signal,
+      );
+      const outcome =
+        scenario === 'active'
+          ? expect(result).resolves.toBe('你好')
+          : expect(result).rejects.toMatchObject({ name: scenario === 'cancelled' ? 'AbortError' : 'TimeoutError' });
+      await vi.advanceTimersByTimeAsync(45_000);
+      if (scenario === 'cancelled') controller.abort();
+      await vi.advanceTimersByTimeAsync(60_001);
+      await outcome;
+      expect(requests).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  },
+);

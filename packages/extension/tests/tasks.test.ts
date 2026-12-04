@@ -1,11 +1,13 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearCache } from '@/src/services/cache';
+import { clearCache, listCaches } from '@/src/services/cache';
 
 const config = vi.hoisted(() => ({
   preference: '翻译成中文',
   contextLength: 8192,
   failCode: false,
+  blank: false,
+  blankCode: false,
   translation: '译文',
   model: 'm',
   delay: 0,
@@ -43,22 +45,23 @@ vi.mock('@/src/core/model', async (importOriginal) => ({
       config.translated.push(...units.map((unit) => unit.id));
       if (config.delay) await new Promise((resolve) => setTimeout(resolve, config.delay));
       if (config.failCode && units.some((u) => u.kind === 'code')) throw new Error('invalid response');
+      if (config.blank || (config.blankCode && units.some((u) => u.kind === 'code'))) return '';
       if (mode === 'immersive') return config.translation;
       return units
-        .map((unit) =>
-          JSON.stringify({ id: unit.id, translation: unit.kind === 'code' ? '// 译文' : config.translation }),
-        )
+        .map((unit) => JSON.stringify({ id: unit.id, value: unit.kind === 'code' ? '// 译文' : config.translation }))
         .join('\n');
     },
   ),
 }));
 
-import { cancelTask, getTask, retryTask, startTask, startTaskSchema } from '@/src/core/tasks';
+import { cancelTask, getTask, onTaskEvent, retryTask, startTask, startTaskSchema } from '@/src/core/tasks';
 
 beforeEach(async () => {
   config.preference = '翻译成中文';
   config.contextLength = 8192;
   config.failCode = false;
+  config.blank = false;
+  config.blankCode = false;
   config.translation = '译文';
   config.model = 'm';
   config.delay = 0;
@@ -122,6 +125,33 @@ describe('background tasks', () => {
     expect(config.translated).toEqual([]);
   });
 
+  it('discards completed batches on cancel and starts every batch again', async () => {
+    config.contextLength = 1400;
+    const input = startTaskSchema.parse({
+      type: 'start-task',
+      mode: 'one_click',
+      units: [
+        { id: '0', text: 'A'.repeat(120), kind: 'text' },
+        { id: '1', text: '// ' + 'B'.repeat(120), kind: 'code' },
+      ],
+    });
+    const first = await startTask(input);
+    const stop = onTaskEvent((event) => {
+      if (event.taskId === first && event.type === 'TASK_DELTA' && event.results) cancelTask(first);
+    });
+    try {
+      await vi.waitFor(() => expect(getTask(first)?.status).toBe('cancelled'));
+    } finally {
+      stop();
+    }
+    expect(await listCaches()).toHaveLength(0);
+    config.translated = [];
+    const second = await startTask(input);
+    expect(second).not.toBe(first);
+    await vi.waitFor(() => expect(getTask(second)?.status).toBe('completed'));
+    expect(config.translated.sort()).toEqual(['0', '1']);
+  });
+
   it('coalesces simultaneous requests for the same content and prompt', async () => {
     config.delay = 50;
     const input = startTaskSchema.parse({
@@ -177,27 +207,71 @@ describe('background tasks', () => {
     expect(getTask(next)?.results).toEqual({ '0': '译文', '1': '译文' });
   });
 
-  it('only reuses a code unit when the language matches', async () => {
-    for (const [id, lang, shouldTranslate] of [
-      ['a', 'js', true],
-      ['b', 'ts', true],
-      ['c', 'js', false],
-    ] as const) {
-      config.translated = [];
-      const task = await startTask({
-        type: 'start-task',
-        mode: 'one_click',
-        force: false,
-        units: [{ id, lang, text: '// Hello', kind: 'code' }],
-      });
-      await vi.waitFor(() => expect(getTask(task)?.status).toBe('completed'));
-      expect(config.translated).toEqual(shouldTranslate ? [id] : []);
-    }
+  it('does not cache blank LLM output in one_click or immersive mode', async () => {
+    config.blank = true;
+    const oneClick = startTaskSchema.parse({
+      type: 'start-task',
+      mode: 'one_click',
+      units: [{ id: '0', text: 'Hello', kind: 'text' }],
+    });
+    const first = await startTask(oneClick);
+    await vi.waitFor(() => expect(getTask(first)?.status).toBe('completed'));
+    expect(getTask(first)?.results).toEqual({ '0': 'Hello' });
+    expect(await listCaches()).toHaveLength(0);
+
+    config.translated = [];
+    const second = await startTask(oneClick);
+    await vi.waitFor(() => expect(getTask(second)?.status).toBe('completed'));
+    expect(getTask(second)?.fromCache).not.toBe(true);
+    expect(config.translated).toEqual(['0']);
+
+    const immersive = startTaskSchema.parse({
+      type: 'start-task',
+      mode: 'immersive',
+      units: [{ id: '0', text: 'Hello', kind: 'text' }],
+    });
+    config.blank = false;
+    const primed = await startTask(immersive);
+    await vi.waitFor(() => expect(getTask(primed)?.status).toBe('completed'));
+    config.blank = true;
+    const third = await startTask({ ...immersive, force: true });
+    await vi.waitFor(() => expect(getTask(third)?.status).toBe('completed'));
+    expect(getTask(third)?.results).toEqual({ '0': '' });
+    expect(await listCaches()).toHaveLength(0);
+  });
+
+  it('invalidates the old page and blank units while keeping fresh translations after a forced run', async () => {
+    config.contextLength = 1400;
+    const input = startTaskSchema.parse({
+      type: 'start-task',
+      mode: 'one_click',
+      units: [
+        { id: '0', text: 'A'.repeat(120), kind: 'text' },
+        { id: '1', text: '// ' + 'B'.repeat(120), kind: 'code' },
+      ],
+    });
+    const first = await startTask(input);
+    await vi.waitFor(() => expect(getTask(first)?.status).toBe('completed'));
+    config.translation = '新译文';
+    config.blankCode = true;
+    const forced = await startTask({ ...input, force: true });
+    await vi.waitFor(() => expect(getTask(forced)?.status).toBe('completed'));
+    expect(getTask(forced)?.results['0']).toBe('新译文');
+    expect(getTask(forced)?.results['1']).toBe('// ' + 'B'.repeat(120));
+
+    config.blankCode = false;
+    config.translated = [];
+    const second = await startTask(input);
+    await vi.waitFor(() => expect(getTask(second)?.status).toBe('completed'));
+    expect(getTask(second)?.fromCache).not.toBe(true);
+    expect(config.translated).toEqual(['1']);
+    expect(getTask(second)?.results['0']).toBe('新译文');
+    expect(getTask(second)?.results['1']).toBe('// 译文');
   });
 
   it('retries failed batches and caches the complete combined result', async () => {
     config.failCode = true;
-    config.contextLength = 1500;
+    config.contextLength = 1400;
     const longText = 'A'.repeat(120);
     const longCode = `// ${'B'.repeat(120)}`;
     const input = startTaskSchema.parse({

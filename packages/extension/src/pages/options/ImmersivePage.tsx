@@ -27,9 +27,9 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
     setClearing(true);
     try {
       await clearCache('immersive');
-      onNotify('已清空沉浸翻译缓存。', 'success');
+      onNotify('已清空沉浸阅读缓存。', 'success');
     } catch {
-      onNotify('清空沉浸翻译缓存失败。', 'error');
+      onNotify('清空沉浸阅读缓存失败。', 'error');
     } finally {
       setClearing(false);
     }
@@ -38,7 +38,7 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
   return (
     <div className="flex flex-col gap-5">
       <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-        沉浸翻译通过 Readability 提取网页正文并转为 Markdown，直出流式翻译后在全屏阅读层中渲染译文，适合技术长文与 SSG
+        沉浸阅读通过 mdream 将网页转为 Markdown，由模型直出流式翻译并在全屏阅读层中渲染译文，适合技术长文与 SSG
         文档阅读。
       </p>
 
@@ -129,7 +129,7 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
 
         <ListRow
           icon={<TrashIcon className="h-4 w-4" />}
-          title="沉浸翻译本地缓存"
+          title="沉浸阅读本地缓存"
           description="整篇 Markdown 译文保存在本地 IndexedDB，再次阅读秒开。"
           right={
             <Button size="xs" variant="destructive" disabled={saving || clearing} onClick={() => setConfirmOpen(true)}>
@@ -142,8 +142,8 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="清空沉浸翻译缓存"
-        description="确定清空沉浸翻译的本地缓存？清空后再次阅读将重新请求模型。"
+        title="清空沉浸阅读缓存"
+        description="确定清空沉浸阅读的本地缓存？清空后再次阅读将重新请求模型。"
         confirmLabel="清空缓存"
         onConfirm={() => void handleClear()}
       />

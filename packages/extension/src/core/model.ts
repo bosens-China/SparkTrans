@@ -9,11 +9,26 @@ import { translationMessages } from './prompt';
 export { normalizeBaseUrl } from '@/src/shared/urls';
 export { translationMessages, translationPrompt } from './prompt';
 
-export function createModel(profile: Profile, streamUsage = true): ChatOpenAI {
-  const anonymousFetch: typeof fetch = (input, init) => {
-    const headers = new Headers(init?.headers);
-    headers.delete('authorization');
-    return fetch(input as string, { ...init, headers });
+export function createModel(profile: Profile, streamUsage = true, onActivity?: () => void): ChatOpenAI {
+  const modelFetch: typeof fetch = async (input, init) => {
+    if (!profile.apiKey) {
+      const headers = new Headers(init?.headers);
+      headers.delete('authorization');
+      init = { ...init, headers };
+    }
+    const response = await fetch(input as RequestInfo | URL, init);
+    if (!onActivity || !response.body) return response;
+    onActivity();
+    // Observe bytes before the SDK filters out SSE comments and metadata-only events.
+    const body = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          if (chunk.byteLength) onActivity();
+          controller.enqueue(chunk);
+        },
+      }),
+    );
+    return new Response(body, response);
   };
   return new ChatOpenAI({
     model: profile.model,
@@ -21,7 +36,7 @@ export function createModel(profile: Profile, streamUsage = true): ChatOpenAI {
     ...(profile.temperature === null ? {} : { temperature: profile.temperature }),
     streamUsage,
     maxRetries: 0,
-    configuration: { baseURL: normalizeBaseUrl(profile.baseUrl), ...(profile.apiKey ? {} : { fetch: anonymousFetch }) },
+    configuration: { baseURL: normalizeBaseUrl(profile.baseUrl), fetch: modelFetch },
   });
 }
 
@@ -55,8 +70,21 @@ export async function translateBatch(
     let received = false;
     let completed = false;
     let usage: { input_tokens: number; output_tokens: number } | undefined;
+    const idle = new AbortController();
+    const attemptSignal = AbortSignal.any([signal, idle.signal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const resetIdleTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        idle.abort(new DOMException(`翻译服务连续 ${profile.requestTimeout} 秒未响应，请重试。`, 'TimeoutError'));
+      }, profile.requestTimeout * 1000);
+    };
+    let listening = true;
+    resetIdleTimer();
     try {
-      const stream = await createModel(profile, includeUsage).stream(messages, { signal });
+      const stream = await createModel(profile, includeUsage, () => {
+        if (listening && !attemptSignal.aborted) resetIdleTimer();
+      }).stream(messages, { signal: attemptSignal });
       for await (const chunk of stream) {
         received = true;
         if (typeof chunk.content !== 'string') throw new Error('模型返回了不支持的内容格式。');
@@ -64,9 +92,11 @@ export async function translateBatch(
         if (chunk.usage_metadata) usage = chunk.usage_metadata;
         onText?.(content, chunk.content);
       }
+      attemptSignal.throwIfAborted();
       completed = true;
       return content;
     } catch (error) {
+      attemptSignal.throwIfAborted();
       if (
         !includeUsage ||
         received ||
@@ -75,7 +105,9 @@ export async function translateBatch(
       )
         throw error;
     } finally {
-      if (received || completed || signal.aborted) {
+      listening = false;
+      clearTimeout(timer);
+      if (received || completed || attemptSignal.aborted) {
         const summary: UsageSummary = {
           model: profile.model,
           input: usage?.input_tokens ?? inputLength,

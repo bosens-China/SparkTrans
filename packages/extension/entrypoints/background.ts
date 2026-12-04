@@ -6,7 +6,7 @@ import { LIMITS, TASK_STREAM_PORT_NAME } from '@/src/shared/constants';
 import { connectionError } from '@/src/shared/errors';
 import { listenForMessage, messageErrorText } from '@/src/shared/messages';
 import type { StateSnapshotEvent, TaskPushEvent } from '@/src/shared/types';
-import { normalizeBaseUrl } from '@/src/shared/urls';
+import { normalizeBaseUrl, pageAvailability } from '@/src/shared/urls';
 
 const chrome = (
   globalThis as unknown as {
@@ -40,67 +40,60 @@ async function ensureTaskWorker(): Promise<void> {
   await creatingOffscreen;
 }
 
-function isSupportedPageUrl(url?: string): boolean {
-  if (!url) return false;
-  try {
-    const parsed = new URL(url);
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== 'chromewebstore.google.com'
-    );
-  } catch {
-    return false;
-  }
-}
-
 async function createContextMenus(): Promise<void> {
   await browser.contextMenus.removeAll().catch(() => {});
   browser.contextMenus.create({
     id: MENU_ONE_CLICK,
     title: '一键翻译',
     contexts: ['page', 'selection'],
+    enabled: false,
     documentUrlPatterns: DOCUMENT_URL_PATTERNS,
   });
   browser.contextMenus.create({
     id: MENU_IMMERSIVE,
-    title: '沉浸翻译',
+    title: '沉浸阅读',
     contexts: ['page', 'selection'],
+    enabled: false,
     documentUrlPatterns: DOCUMENT_URL_PATTERNS,
   });
   browser.contextMenus.create({
     id: MENU_EXTRACT_MD,
     title: '提取 Markdown',
     contexts: ['page', 'selection'],
+    enabled: false,
     documentUrlPatterns: DOCUMENT_URL_PATTERNS,
   });
 }
 
-async function syncContextMenus(tabUrl?: string): Promise<void> {
+let menuRevision = 0;
+async function syncContextMenus(): Promise<void> {
+  const revision = ++menuRevision;
   try {
     const [settings, activeTabs] = await Promise.all([
       readSettings(),
-      tabUrl === undefined
-        ? browser.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => [])
-        : Promise.resolve([]),
+      browser.tabs.query({ active: true, lastFocusedWindow: true }),
     ]);
-    const currentUrl = tabUrl ?? activeTabs[0]?.url;
+    if (revision !== menuRevision) return;
+    const page = pageAvailability(activeTabs[0]);
     const activeProfile = settings.profiles.find((p) => p.id === settings.activeProfileId);
     const hasProvider = Boolean(activeProfile);
     const hasContext = Boolean(activeProfile?.contextLength && activeProfile.contextLength >= LIMITS.contextLengthMin);
-    const pageOk = currentUrl === undefined ? true : isSupportedPageUrl(currentUrl);
+    const pageOk = page === 'ready';
+    const extractSuffix = page === 'unsupported' ? '（当前页面不支持）' : '';
 
     const enabled = hasProvider && hasContext && pageOk;
-    const suffix = !hasProvider
-      ? '（需先配置供应商）'
-      : !hasContext
-        ? '（需先填写上下文长度）'
-        : !pageOk
-          ? '（当前页面不支持）'
-          : '';
-    const extractSuffix = !pageOk ? '（当前页面不支持）' : '';
+    const suffix =
+      page === 'loading'
+        ? ''
+        : !hasProvider
+          ? '（需先配置供应商）'
+          : !hasContext
+            ? '（需先填写上下文长度）'
+            : extractSuffix;
 
     await Promise.all([
       browser.contextMenus.update(MENU_ONE_CLICK, { enabled, title: `一键翻译${suffix}` }).catch(() => {}),
-      browser.contextMenus.update(MENU_IMMERSIVE, { enabled, title: `沉浸翻译${suffix}` }).catch(() => {}),
+      browser.contextMenus.update(MENU_IMMERSIVE, { enabled, title: `沉浸阅读${suffix}` }).catch(() => {}),
       browser.contextMenus
         .update(MENU_EXTRACT_MD, { enabled: pageOk, title: `提取 Markdown${extractSuffix}` })
         .catch(() => {}),
@@ -125,25 +118,22 @@ export default defineBackground(() => {
     if (area === 'local') void syncContextMenus();
   });
 
-  browser.tabs.onActivated.addListener(({ tabId }) => {
-    void browser.tabs
-      .get(tabId)
-      .then((tab) => syncContextMenus(tab.url))
-      .catch(() => {});
-  });
-
+  browser.tabs.onActivated.addListener(() => void syncContextMenus());
+  browser.windows.onFocusChanged.addListener(() => void syncContextMenus());
   browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-    if (!tab.active) return;
-    if (changeInfo.url || changeInfo.status === 'complete') {
-      void syncContextMenus(tab.url);
-    }
+    if (tab.active && (changeInfo.url || changeInfo.status)) void syncContextMenus();
   });
 
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if (!tab?.id || typeof info.menuItemId !== 'string') return;
     const tabId = tab.id;
     const isExtract = info.menuItemId === MENU_EXTRACT_MD;
-    if (!isSupportedPageUrl(tab.url)) {
+    const availability = pageAvailability(tab);
+    if (availability === 'loading') {
+      void browser.action.setTitle({ tabId, title: '页面仍在加载，请稍后再试。' });
+      return;
+    }
+    if (availability === 'unsupported') {
       void browser.action.setBadgeText({ tabId, text: '!' });
       void browser.action.setTitle({
         tabId,

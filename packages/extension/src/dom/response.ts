@@ -1,10 +1,18 @@
 import { z } from 'zod';
+import { htmlTargetId } from '@/src/core/html';
 import type { Unit } from '@/src/shared/types';
-import { codeIsSafe } from './code-safety';
 
-const translatedItem = z.object({ id: z.string(), translation: z.string() });
-const skippedItem = z.object({ id: z.string(), skip: z.literal(true) });
-const translationLine = z.union([translatedItem, skippedItem]);
+const translationLine = z.union([
+  z.object({ id: z.string(), value: z.string() }),
+  z.object({ id: z.string(), skip: z.literal(true) }),
+]);
+
+type SegmentGroup = {
+  unit: Unit;
+  source: string[];
+  values: string[];
+  received: number;
+};
 
 const isFenceLine = (trimmed: string): boolean => /^```[a-zA-Z0-9_-]*$/.test(trimmed);
 
@@ -13,52 +21,36 @@ export interface ParsedTranslationLine {
   translation: string;
 }
 
-function validateTranslationItem(
-  json: unknown,
-  unitMap: Map<string, Unit>,
-  seen: Set<string>,
-): { ok: true; id: string; translation: string } | { ok: false; error: string } {
-  const item = translationLine.safeParse(json);
-  if (!item.success || !unitMap.has(item.data.id) || seen.has(item.data.id)) {
-    return { ok: false, error: '模型返回的翻译标识无效或重复。' };
-  }
-  const original = unitMap.get(item.data.id)!;
-  if ('skip' in item.data && item.data.skip) {
-    return { ok: true, id: item.data.id, translation: original.text };
-  }
-  const value = (item.data as z.infer<typeof translatedItem>).translation;
-  const markers = original.text.match(/⟦SPARK_NODE_\d+⟧/g);
-  if (markers) {
-    const translatedMarkers = value.match(/⟦SPARK_NODE_\d+⟧/g) ?? [];
-    if (
-      JSON.stringify(markers) !== JSON.stringify(translatedMarkers) ||
-      !value.startsWith(markers[0]!) ||
-      !value.endsWith(markers.at(-1)!)
-    ) {
-      return { ok: false, error: '模型未保留页面节点标记。' };
-    }
-  }
-  if (original.kind === 'code' && !codeIsSafe(original.text, value, original.lang)) {
-    return { ok: false, error: '代码结构发生变化，已保留原文。' };
-  }
-  return { ok: true, id: item.data.id, translation: value };
+export function hasTranslationContent(response: string): boolean {
+  return response.split('\n').some((rawLine) => {
+    const trimmed = rawLine.trim();
+    return Boolean(trimmed) && !isFenceLine(trimmed);
+  });
 }
 
-/**
- * Stateful O(N) incremental parser for streaming JSONL translation output.
- */
+function resultText(group: SegmentGroup): string {
+  const { unit, values } = group;
+  return unit.grouped ? JSON.stringify(values) : values[0]!;
+}
+
 export class JsonlTranslationStream {
-  private readonly unitMap: Map<string, Unit>;
+  private readonly groups: SegmentGroup[];
+  private readonly targets = new Map<string, { group: SegmentGroup; index: number }>();
   private readonly seen = new Set<string>();
   private readonly results = new Map<string, string>();
   private buffer = '';
   private cumulativeLength = 0;
 
   constructor(units: Unit[]) {
-    this.unitMap = new Map(units.map((unit) => [unit.id, unit]));
+    this.groups = units.map((unit) => {
+      const source: string[] = unit.grouped ? JSON.parse(unit.text) : [unit.text];
+      const group = { unit, source, values: [...source], received: 0 };
+      source.forEach((_, index) => this.targets.set(htmlTargetId(unit.id, String(index)), { group, index }));
+      return group;
+    });
   }
 
-  private consumeLine(rawLine: string, strict: boolean): ParsedTranslationLine | null {
+  private consumeLine(rawLine: string, strict: boolean): SegmentGroup | null {
     const trimmed = rawLine.trim();
     if (!trimmed || isFenceLine(trimmed)) return null;
     let json: unknown;
@@ -68,11 +60,23 @@ export class JsonlTranslationStream {
       if (strict) throw new Error('模型返回了无效的 JSONL。');
       return null;
     }
-    const validated = validateTranslationItem(json, this.unitMap, this.seen);
-    if (!validated.ok) return null;
-    this.seen.add(validated.id);
-    this.results.set(validated.id, validated.translation);
-    return { id: validated.id, translation: validated.translation };
+    const item = translationLine.safeParse(json);
+    if (!item.success || this.seen.has(item.data.id)) return null;
+    const target = this.targets.get(item.data.id);
+    if (!target) return null;
+    this.seen.add(item.data.id);
+    const { group, index } = target;
+    if ('value' in item.data) group.values[index] = item.data.value;
+    group.received++;
+    return group;
+  }
+
+  private preview(line: string): ParsedTranslationLine | null {
+    const group = this.consumeLine(line, false);
+    if (!group) return null;
+    const translation = resultText(group);
+    this.results.set(group.unit.id, translation);
+    return { id: group.unit.id, translation };
   }
 
   pushDelta(chunk: string): ParsedTranslationLine[] {
@@ -86,7 +90,7 @@ export class JsonlTranslationStream {
       if (newlineIdx === -1) break;
       const line = this.buffer.slice(0, newlineIdx);
       this.buffer = this.buffer.slice(newlineIdx + 1);
-      const item = this.consumeLine(line, false);
+      const item = this.preview(line);
       if (item) parsed.push(item);
     }
     const tail = this.peekCompleteTail();
@@ -105,7 +109,7 @@ export class JsonlTranslationStream {
   peekCompleteTail(): ParsedTranslationLine | null {
     const trimmed = this.buffer.trim();
     if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
-    const item = this.consumeLine(trimmed, false);
+    const item = this.preview(trimmed);
     if (item) {
       this.buffer = '';
     }
@@ -141,8 +145,8 @@ export class JsonlTranslationStream {
       throw new Error('模型返回的翻译标识无效或重复。');
     }
     const completeResults = new Map<string, string>();
-    for (const [id, unit] of this.unitMap) {
-      completeResults.set(id, this.results.get(id) ?? unit.text);
+    for (const group of this.groups) {
+      completeResults.set(group.unit.id, group.received ? resultText(group) : group.unit.text);
     }
     return completeResults;
   }
@@ -152,6 +156,10 @@ export class JsonlTranslationStream {
   }
 
   reset(): void {
+    for (const group of this.groups) {
+      group.values = [...group.source];
+      group.received = 0;
+    }
     this.seen.clear();
     this.results.clear();
     this.buffer = '';

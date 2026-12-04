@@ -8,8 +8,7 @@ export const LIMITS = {
   temperatureMax: 2,
   defaultTemperature: 0.3,
   maxConcurrencyMin: 1,
-  maxConcurrencyMax: 8,
-  defaultMaxConcurrency: 3,
+  defaultMaxConcurrency: 9,
   requestTimeoutMin: 5,
   requestTimeoutMax: 600,
   defaultRequestTimeout: 60,
@@ -48,12 +47,8 @@ const AD_CONTAINER_SELECTOR =
   'ins.adsbygoogle,[data-ad-slot],[data-ad-client],[data-google-query-id],[aria-label="advertisement" i],[aria-label="sponsored" i],[data-testid="advertisement" i]';
 
 export const DOM_TRANSLATION = {
-  nodeMarkerPrefix: '⟦SPARK_NODE_',
-  nodeMarkerSuffix: '⟧',
   adContainerSelector: AD_CONTAINER_SELECTOR,
-  excludedSelector: `script,style,noscript,svg,video,iframe,code,pre,kbd,samp,var,input,textarea,select,[contenteditable]:not([contenteditable="false" i]), [translate="no" i],.notranslate,[hidden],[aria-hidden="true"],${AD_CONTAINER_SELECTOR}`,
-  codeProtectedAncestorSelector:
-    'script,style,noscript,svg,video,iframe,[hidden],[aria-hidden="true"],[contenteditable]:not([contenteditable="false" i]),[translate="no" i],.notranslate',
+  excludedSelector: `script,style,noscript,svg,video,iframe,input,textarea,select,[contenteditable]:not([contenteditable="false" i]),[translate="no" i],.notranslate,[hidden],[aria-hidden="true"],${AD_CONTAINER_SELECTOR}`,
   blockOwnerSelector:
     'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dt,dd,figcaption,div,section,article,header,footer,nav,main',
 } as const;
@@ -78,5 +73,5 @@ export const READER_OPTIONS = {
     ['light', '浅色'],
     ['dark', '深色'],
   ],
-  narrowScreenBreakpoint: 800,
+  narrowScreenBreakpoint: 1024,
 } as const;

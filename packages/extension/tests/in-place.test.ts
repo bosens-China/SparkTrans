@@ -69,9 +69,9 @@ describe('in-place translation', () => {
     expect(document.querySelector('p')?.textContent).toBe('Changed by page');
   });
 
-  it('applies streaming JSONL translations live and updates the progress bar while running', async () => {
+  it.each(['completed', 'cancelled'])('updates live previews and handles a %s task', async (endStatus) => {
     const dom = new JSDOM('<html><body><p>First</p><p>Second</p></body></html>', {
-      url: 'https://example.com/streaming',
+      url: `https://example.com/streaming/${endStatus}`,
     });
     const document = dom.window.document;
     const attach = dom.window.Element.prototype.attachShadow;
@@ -131,6 +131,25 @@ describe('in-place translation', () => {
     expect(document.querySelectorAll('p')[1]?.textContent).toBe('Second');
     expect(shadow.querySelector('.label')?.textContent).toBe('翻译中… 50%');
     expect((shadow.querySelector('.progress-fill') as HTMLElement).style.width).toBe('50%');
+
+    if (endStatus === 'cancelled') {
+      emitToPage?.({
+        type: 'TASK_SNAPSHOT',
+        taskId: 'stream-task',
+        snapshot: {
+          status: 'cancelled',
+          total: 1,
+          completed: 0,
+          results: {},
+          failed: [],
+        },
+      });
+      expect(document.querySelector('p')?.textContent).toBe('First');
+      expect(pageStatus(document)).toBe('original');
+      await translatePage(document);
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+      return;
+    }
 
     // Stale lower-percent snapshot never pulls the progress bar backwards
     emitToPage?.({

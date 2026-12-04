@@ -20,3 +20,16 @@ export function isLocalBridgeUrl(value: string): boolean {
     return false;
   }
 }
+
+export function pageAvailability(tab?: { url?: string; status?: string }): 'loading' | 'ready' | 'unsupported' {
+  if (!tab) return 'unsupported';
+  if (tab.status === 'loading') return 'loading';
+  try {
+    const url = new URL(tab.url ?? '');
+    if (!['http:', 'https:'].includes(url.protocol) || url.hostname === 'chromewebstore.google.com')
+      return 'unsupported';
+    return tab.status === 'complete' ? 'ready' : 'loading';
+  } catch {
+    return 'unsupported';
+  }
+}

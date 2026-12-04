@@ -205,11 +205,13 @@ export async function translatePage(document: Document, force = false, options: 
     } else {
       unsubscribeTask?.();
       unsubscribeTask = undefined;
-      current.incomplete = progress.status !== 'completed' || Boolean(text.unsupportedCodeBlocks || skipped.size);
+      current.incomplete = progress.status !== 'completed' || Boolean(skipped.size);
       current.state = current.incomplete ? 'partial' : 'translated';
-      if (progress.status === 'cancelled' && ![...text.nodes.values()].some((node) => node.translated !== undefined))
+      if (progress.status === 'cancelled') {
+        for (const snapshot of text.nodes.values()) restoreTranslation(snapshot);
         state = undefined;
-      label.textContent = progressText(progress, Boolean(text.unsupportedCodeBlocks || skipped.size));
+      }
+      label.textContent = progressText(progress, Boolean(skipped.size));
       cancel.hidden = true;
       progressTrack.hidden = true;
       if (progress.status === 'partial_failed' || progress.status === 'failed') {

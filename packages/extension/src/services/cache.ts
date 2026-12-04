@@ -118,13 +118,15 @@ export async function writeCaches(
     title?: string;
   }[],
   limits: { entries: number; bytes: number } = { entries: MAX_ENTRIES, bytes: MAX_BYTES },
+  invalidate: string[] = [],
 ): Promise<void> {
-  if (!items.length) return;
+  if (!items.length && !invalidate.length) return;
   const db = await openDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
       const store = tx.objectStore(STORE);
+      for (const key of invalidate) store.delete(key);
       const request = store.getAll();
       request.onsuccess = () => {
         const replacements = new Map(

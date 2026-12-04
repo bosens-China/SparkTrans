@@ -1,12 +1,14 @@
 import type { TranslationMode, Unit } from '@/src/shared/types';
 
+import { renderUnitHtml } from './html';
+
 export interface Partition {
   batches: Unit[][];
   oversized: Unit[];
 }
 
 function unitCost(unit: Unit, mode: TranslationMode): number {
-  return mode === 'immersive' ? unit.text.length : JSON.stringify({ id: unit.id, text: unit.text }).length + 1;
+  return mode === 'immersive' ? unit.text.length : renderUnitHtml(unit).length + 1;
 }
 
 export function partitionUnits(

@@ -140,7 +140,7 @@ export function CachePage({ onNotify }: CachePageProps) {
   const totalDomains = new Set(entries.map((item) => item.domain || UNKNOWN_CACHE_DOMAIN)).size;
 
   const handleClearDomain = (group: DomainGroup) => {
-    const modeText = modeFilter === 'one_click' ? '一键翻译' : modeFilter === 'immersive' ? '沉浸翻译' : '全部';
+    const modeText = modeFilter === 'one_click' ? '一键翻译' : modeFilter === 'immersive' ? '沉浸阅读' : '全部';
     setConfirmState({ kind: 'domain', group, modeText });
   };
 
@@ -234,7 +234,7 @@ export function CachePage({ onNotify }: CachePageProps) {
             options={[
               { value: 'all', label: '全部模式' },
               { value: 'one_click', label: '一键翻译' },
-              { value: 'immersive', label: '沉浸翻译' },
+              { value: 'immersive', label: '沉浸阅读' },
             ]}
           />
         </div>

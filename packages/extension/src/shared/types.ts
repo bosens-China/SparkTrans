@@ -4,7 +4,10 @@ export interface Unit {
   id: string;
   text: string;
   kind: 'text' | 'code';
-  lang?: string;
+  /** Filtered HTML with IDs local to this unit. */
+  html?: string;
+  /** Multi-node text and results encode the ordered text segments as a JSON array. */
+  grouped?: boolean;
 }
 
 export interface TranslationProgress {
@@ -18,6 +21,7 @@ export interface TranslationProgress {
   streaming?: Record<string, string>;
   failed: string[];
   oversized?: string[];
+  uncacheable?: string[];
   error?: string;
   fromCache?: boolean;
 }

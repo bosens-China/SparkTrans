@@ -77,13 +77,13 @@ export function PromptPage({ value, saving, onSave, onNotify }: PromptPageProps)
       <CollapsiblePanel title="查看注入后的完整系统提示词预览" className="rounded-xl bg-[var(--surface)] px-4 py-3.5">
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">一键翻译模式（JSONL + 节点标记保护）</div>
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">一键翻译模式（简化 HTML → JSONL）</div>
             <pre className="overflow-x-auto rounded-lg bg-[var(--surface-muted)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--text)] whitespace-pre-wrap">
               {translationPrompt('one_click', draft)}
             </pre>
           </div>
           <div className="flex flex-col gap-2">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">沉浸翻译模式（Markdown 直出流式）</div>
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">沉浸阅读模式（Markdown 直出流式）</div>
             <pre className="overflow-x-auto rounded-lg bg-[var(--surface-muted)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--text)] whitespace-pre-wrap">
               {translationPrompt('immersive', draft)}
             </pre>

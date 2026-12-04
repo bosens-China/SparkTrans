@@ -4,10 +4,24 @@ import tailwindcss from '@tailwindcss/vite';
 import babel from '@rolldown/plugin-babel';
 import { reactCompilerPreset } from '@vitejs/plugin-react';
 
+const escapeChromeNonChars = {
+  name: 'escape-chrome-non-chars',
+  generateBundle(_options: unknown, bundle: Record<string, { type: string; code?: string }>) {
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type === 'chunk' && chunk.code) {
+        chunk.code = chunk.code.replace(
+          /[\uFDD0-\uFDEF\uFFFE\uFFFF]/g,
+          (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+        );
+      }
+    }
+  },
+};
+
 export default defineConfig({
   alias: { 'sparktrans-bridge/rpc': fileURLToPath(new URL('../bridge/src/rpc.ts', import.meta.url)) },
   modules: ['@wxt-dev/module-react'],
-  vite: () => ({ plugins: [tailwindcss(), babel({ presets: [reactCompilerPreset()] })] }),
+  vite: () => ({ plugins: [tailwindcss(), babel({ presets: [reactCompilerPreset()] }), escapeChromeNonChars] }),
   manifest: {
     name: 'SparkTrans',
     description: '提取和翻译网页内容',

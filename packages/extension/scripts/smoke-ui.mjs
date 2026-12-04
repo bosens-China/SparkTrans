@@ -15,11 +15,16 @@ const chromePath =
 if (!existsSync(chromePath)) throw new Error('Set CHROME_PATH to a Chromium executable before running this check.');
 const extensionPath = resolve('.output/chrome-mv3');
 const dir = await mkdtemp(join(tmpdir(), 'sparktrans-ui-'));
+let releaseTranslation;
+const translationGate = new Promise((resolve) => {
+  releaseTranslation = resolve;
+});
 const server = http.createServer((req, res) => {
   if (req.url === '/v1/chat/completions') {
     let body = '';
     req.on('data', (c) => (body += c));
-    req.on('end', () => {
+    req.on('end', async () => {
+      await translationGate;
       const content = JSON.parse(body).messages.at(-1).content;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.end(
@@ -27,7 +32,10 @@ const server = http.createServer((req, res) => {
       );
     });
   } else {
-    res.end('<title>Example</title><main><h1>Title</h1><p>Hello</p><h2>Next</h2><p>World</p></main>');
+    res.setHeader('content-type', 'text/html');
+    res.end(
+      '<title>Example</title><img src="/slow-image"><main><h1>Title</h1><p>Hello</p><h2>Next</h2><p>World</p></main>',
+    );
   }
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -113,15 +121,53 @@ try {
 
   const article = await context.newPage();
   const url = `http://127.0.0.1:${server.address().port}/article`;
-  await article.goto(url);
+  let releaseImage;
+  const imageGate = new Promise((resolve) => {
+    releaseImage = resolve;
+  });
+  await article.route('**/slow-image', async (route) => {
+    await imageGate;
+    await route.fulfill({ status: 204 });
+  });
+  await article.bringToFront();
+  try {
+    await article.goto(url, { waitUntil: 'domcontentloaded' });
+    await popup.waitForFunction(() => !document.body.textContent.includes('当前页面不支持翻译'));
+    if (await popup.getByText('页面加载中', { exact: true }).isVisible()) throw new Error('Unexpected loading prompt');
+    for (const name of ['一键翻译', '沉浸阅读']) {
+      if (!(await popup.getByRole('button', { name, exact: true }).isDisabled()))
+        throw new Error(name + ' was enabled before page load');
+    }
+  } finally {
+    releaseImage();
+  }
+  await article.waitForLoadState('load');
+  await article.setViewportSize({ width: 375, height: 740 });
+  await popup.waitForFunction(() =>
+    ['一键翻译', '沉浸阅读'].every((text) =>
+      [...document.querySelectorAll('button')].some((button) => button.textContent.trim() === text && !button.disabled),
+    ),
+  );
   await settings.evaluate(async (url) => {
     const [tab] = await chrome.tabs.query({ url });
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['/page.js'] });
     const r = await chrome.tabs.sendMessage(tab.id, { type: 'immersive-translate' });
     if (!r.ok) throw Error(r.error);
+    const [hit] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const reader = chrome.dom.openOrClosedShadowRoot(document.documentElement.lastElementChild);
+        const cancel = reader.querySelector('button[aria-label="取消翻译"]');
+        const rect = cancel.getBoundingClientRect();
+        return cancel.contains(reader.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      },
+    });
+    if (!hit.result) throw new Error('The reader cancel button is covered at 375px');
   }, url);
+  releaseTranslation();
   console.log(JSON.stringify({ multipleProfiles: true, popupModelSwitch: true, readerStarted: true }));
 } finally {
+  releaseTranslation();
   await context?.close();
   await new Promise((resolve) => server.close(resolve));
   await rm(dir, { recursive: true, force: true });
