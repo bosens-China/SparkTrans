@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
 import { Button } from '@/src/components/ui/button';
-import { Select } from '@/src/components/ui/fields';
+import { Select } from '@/src/components/ui/select';
 import { BookIcon, KeyIcon, SettingsIcon, SparkIcon, TranslateIcon } from '@/src/components/ui/icons';
 import { StatusDot } from '@/src/components/ui/list';
 import type { NoticeTone } from '@/src/components/ui/toast';
 import { changeSettings, defaults, readSettings, settingsSchema, type Settings } from '@/src/services/config';
 import { listUsage, localDay } from '@/src/services/usage';
 import { LIMITS, TIMINGS } from '@/src/shared/constants';
+import { messageErrorText } from '@/src/shared/messages';
 import './App.css';
 
 type Response = { ok: boolean; error?: string };
@@ -152,7 +153,7 @@ function App() {
       if (!response?.ok) throw new Error(response?.error || '无法处理页面内容。');
       window.close();
     } catch (error) {
-      showNotice(error instanceof Error ? error.message : '操作失败，请检查页面权限。', 'error', false);
+      showNotice(messageErrorText(error, '操作失败，请检查页面权限。'), 'error', false);
     } finally {
       setBusy(false);
     }
@@ -261,22 +262,19 @@ function App() {
           )}
 
           <div className="border-t border-[var(--border)] pt-3 space-y-2">
-            <label className="grid gap-1 text-[11px] font-medium text-[var(--text-muted)]">
+            <div className="grid gap-1 text-[11px] font-medium text-[var(--text-muted)]">
               <span>当前模型</span>
               <Select
-                aria-label="当前模型"
+                ariaLabel="当前模型"
+                placeholder="请选择供应商模型"
                 value={settings.activeProfileId}
-                onChange={(event) => void updateSetting({ activeProfileId: event.target.value })}
-              >
-                <option value="">请选择供应商模型</option>
-                {settings.profiles.map((profile) => (
-                  <option value={profile.id} key={profile.id}>
-                    {profile.name} · {profile.model}
-                    {!profile.contextLength || profile.contextLength < LIMITS.contextLengthMin ? '（缺上下文）' : ''}
-                  </option>
-                ))}
-              </Select>
-            </label>
+                onValueChange={(activeProfileId) => void updateSetting({ activeProfileId })}
+                options={settings.profiles.map((profile) => ({
+                  value: profile.id,
+                  label: `${profile.name} · ${profile.model}${!profile.contextLength || profile.contextLength < LIMITS.contextLengthMin ? '（缺上下文）' : ''}`,
+                }))}
+              />
+            </div>
 
             {activeProfile?.provider === BRIDGE_DEFAULTS.providerId && (
               <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">

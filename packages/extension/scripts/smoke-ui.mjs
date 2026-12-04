@@ -76,7 +76,8 @@ try {
   await settings.goForward();
   await settings.waitForURL('**/options.html#/providers');
   await settings.getByRole('button', { name: '新增供应商' }).click();
-  await settings.getByLabel('服务商', { exact: true }).selectOption('custom');
+  await settings.getByRole('combobox', { name: '服务商' }).click();
+  await settings.getByRole('option', { name: '自定义 OpenAI 兼容接口' }).click();
   await settings.getByLabel('名称', { exact: true }).fill('Second');
   await settings.getByLabel('Base URL', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
   await settings.getByLabel('模型 ID', { exact: true }).fill('other');
@@ -103,7 +104,8 @@ try {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${id}/popup.html`);
   await popup.getByRole('button', { name: '一键翻译' }).waitFor();
-  await popup.getByLabel('当前模型', { exact: true }).selectOption('p');
+  await popup.getByRole('combobox', { name: '当前模型' }).click();
+  await popup.getByRole('option', { name: 'Local · m' }).click();
   await popup.waitForFunction(async () => {
     const { settings } = await chrome.storage.local.get('settings');
     return settings.activeProfileId === 'p';

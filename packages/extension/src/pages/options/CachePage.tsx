@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/src/components/ui/badge';
 import { Button } from '@/src/components/ui/button';
 import { Card } from '@/src/components/ui/card';
-import { Input, Select } from '@/src/components/ui/fields';
+import { ConfirmDialog } from '@/src/components/ui/confirm-dialog';
+import { Input } from '@/src/components/ui/fields';
+import { Select } from '@/src/components/ui/select';
 import { DatabaseIcon, GlobeIcon, RefreshIcon } from '@/src/components/ui/icons';
 import { ListRow, SectionList } from '@/src/components/ui/list';
 import type { NotifyFn } from '@/src/components/ui/toast';
@@ -52,6 +54,9 @@ export function CachePage({ onNotify }: CachePageProps) {
   const [query, setQuery] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | TranslationMode>('all');
   const [expandedDomains, setExpandedDomains] = useState<Record<string, boolean>>({});
+  const [confirmState, setConfirmState] = useState<
+    { kind: 'all' } | { kind: 'domain'; group: DomainGroup; modeText: string } | null
+  >(null);
 
   const cachesQuery = useQuery({
     queryKey: ['caches'],
@@ -136,18 +141,27 @@ export function CachePage({ onNotify }: CachePageProps) {
 
   const handleClearDomain = (group: DomainGroup) => {
     const modeText = modeFilter === 'one_click' ? '一键翻译' : modeFilter === 'immersive' ? '沉浸翻译' : '全部';
-    if (!confirm(`确定清空「${group.label}」的${modeText}缓存（共 ${group.entries.length} 条）？`)) return;
-    clearDomainMutation.mutate({
-      domain: group.domain,
-      label: group.label,
-      mode: modeFilter === 'all' ? undefined : modeFilter,
-    });
+    setConfirmState({ kind: 'domain', group, modeText });
   };
 
   const handleClearAll = () => {
     if (!entries.length) return;
-    if (!confirm(`确定清空本地全部 ${entries.length} 条翻译缓存？`)) return;
-    clearAllMutation.mutate();
+    setConfirmState({ kind: 'all' });
+  };
+
+  const executeConfirm = () => {
+    const current = confirmState;
+    setConfirmState(null);
+    if (!current) return;
+    if (current.kind === 'all') {
+      clearAllMutation.mutate();
+    } else {
+      clearDomainMutation.mutate({
+        domain: current.group.domain,
+        label: current.group.label,
+        mode: modeFilter === 'all' ? undefined : modeFilter,
+      });
+    }
   };
 
   const handleRefresh = async () => {
@@ -214,14 +228,15 @@ export function CachePage({ onNotify }: CachePageProps) {
         </div>
         <div className="w-36 shrink-0">
           <Select
-            aria-label="筛选翻译模式"
+            ariaLabel="筛选翻译模式"
             value={modeFilter}
-            onChange={(event) => setModeFilter(event.target.value as 'all' | TranslationMode)}
-          >
-            <option value="all">全部模式</option>
-            <option value="one_click">一键翻译</option>
-            <option value="immersive">沉浸翻译</option>
-          </Select>
+            onValueChange={(value) => setModeFilter(value as 'all' | TranslationMode)}
+            options={[
+              { value: 'all', label: '全部模式' },
+              { value: 'one_click', label: '一键翻译' },
+              { value: 'immersive', label: '沉浸翻译' },
+            ]}
+          />
         </div>
       </div>
 
@@ -328,6 +343,23 @@ export function CachePage({ onNotify }: CachePageProps) {
           })}
         </SectionList>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmState(null);
+        }}
+        title={confirmState?.kind === 'all' ? '清空全部翻译缓存' : '清空域名缓存'}
+        description={
+          confirmState?.kind === 'all'
+            ? `确定清空本地全部 ${entries.length} 条翻译缓存？`
+            : confirmState?.kind === 'domain'
+              ? `确定清空「${confirmState.group.label}」的${confirmState.modeText}缓存（共 ${confirmState.group.entries.length} 条）？`
+              : ''
+        }
+        confirmLabel="清空"
+        onConfirm={executeConfirm}
+      />
     </div>
   );
 }

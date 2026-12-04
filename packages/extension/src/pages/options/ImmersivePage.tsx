@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Button } from '@/src/components/ui/button';
-import { Select } from '@/src/components/ui/fields';
-import { ColumnsIcon, ListTreeIcon, TrashIcon, TypeIcon } from '@/src/components/ui/icons';
+import { ConfirmDialog } from '@/src/components/ui/confirm-dialog';
+import { ColumnsIcon, ListTreeIcon, SunMoonIcon, TrashIcon, TypeIcon } from '@/src/components/ui/icons';
 import { ListRow, SectionList } from '@/src/components/ui/list';
+import { Select } from '@/src/components/ui/select';
 import { Switch } from '@/src/components/ui/switch';
 import type { NotifyFn } from '@/src/components/ui/toast';
 import { clearCache } from '@/src/services/cache';
@@ -19,9 +20,10 @@ interface ImmersivePageProps {
 export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: ImmersivePageProps) {
   const reader = settings.readerSettings;
   const [clearing, setClearing] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const handleClear = async () => {
-    if (!confirm('确定清空沉浸翻译的本地缓存？')) return;
+    setConfirmOpen(false);
     setClearing(true);
     try {
       await clearCache('immersive');
@@ -47,24 +49,19 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
           description="控制沉浸阅读层中文章正文的默认字体大小。"
           right={
             <Select
-              aria-label="默认正文字号"
+              ariaLabel="默认正文字号"
               className="w-36"
               value={reader.fontSize}
               disabled={saving}
-              onChange={(e) => {
-                const fontSize = e.target.value as ReaderSettings['fontSize'];
+              onValueChange={(value) => {
+                const fontSize = value as ReaderSettings['fontSize'];
                 const label = READER_OPTIONS.fontSizes.find(([val]) => val === fontSize)?.[1] ?? fontSize;
                 void onUpdateReader({ fontSize }).then((ok) => {
                   if (ok) onNotify(`已保存默认正文字号（${label}）。`, 'success');
                 });
               }}
-            >
-              {READER_OPTIONS.fontSizes.map(([val, label]) => (
-                <option key={val} value={val}>
-                  {label}
-                </option>
-              ))}
-            </Select>
+              options={READER_OPTIONS.fontSizes.map(([val, label]) => ({ value: val, label }))}
+            />
           }
         />
 
@@ -74,24 +71,41 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
           description="调整正文栏的最大宽度，适配不同屏幕尺寸。"
           right={
             <Select
-              aria-label="默认版心宽度"
+              ariaLabel="默认版心宽度"
               className="w-36"
               value={reader.width}
               disabled={saving}
-              onChange={(e) => {
-                const width = e.target.value as ReaderSettings['width'];
+              onValueChange={(value) => {
+                const width = value as ReaderSettings['width'];
                 const label = READER_OPTIONS.widths.find(([val]) => val === width)?.[1] ?? width;
                 void onUpdateReader({ width }).then((ok) => {
                   if (ok) onNotify(`已保存默认版心宽度（${label}）。`, 'success');
                 });
               }}
-            >
-              {READER_OPTIONS.widths.map(([val, label]) => (
-                <option key={val} value={val}>
-                  {label}
-                </option>
-              ))}
-            </Select>
+              options={READER_OPTIONS.widths.map(([val, label]) => ({ value: val, label }))}
+            />
+          }
+        />
+
+        <ListRow
+          icon={<SunMoonIcon className="h-4 w-4" />}
+          title="默认阅读主题"
+          description="设置沉浸阅读层的默认配色模式，阅读时也可在顶栏随时切换。"
+          right={
+            <Select
+              ariaLabel="默认阅读主题"
+              className="w-36"
+              value={reader.theme}
+              disabled={saving}
+              onValueChange={(value) => {
+                const theme = value as ReaderSettings['theme'];
+                const label = READER_OPTIONS.themes.find(([val]) => val === theme)?.[1] ?? theme;
+                void onUpdateReader({ theme }).then((ok) => {
+                  if (ok) onNotify(`已保存默认阅读主题（${label}）。`, 'success');
+                });
+              }}
+              options={READER_OPTIONS.themes.map(([val, label]) => ({ value: val, label }))}
+            />
           }
         />
 
@@ -118,12 +132,21 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
           title="沉浸翻译本地缓存"
           description="整篇 Markdown 译文保存在本地 IndexedDB，再次阅读秒开。"
           right={
-            <Button size="xs" variant="destructive" disabled={saving || clearing} onClick={() => void handleClear()}>
+            <Button size="xs" variant="destructive" disabled={saving || clearing} onClick={() => setConfirmOpen(true)}>
               {clearing ? '清空中…' : '清空缓存'}
             </Button>
           }
         />
       </SectionList>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="清空沉浸翻译缓存"
+        description="确定清空沉浸翻译的本地缓存？清空后再次阅读将重新请求模型。"
+        confirmLabel="清空缓存"
+        onConfirm={() => void handleClear()}
+      />
     </div>
   );
 }

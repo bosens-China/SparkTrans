@@ -17,7 +17,3 @@ export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
     />
   );
 }
-
-export function Select({ className, ...props }: ComponentProps<'select'>) {
-  return <select className={twMerge(clsx('h-9 cursor-pointer', fieldClasses, className))} {...props} />;
-}

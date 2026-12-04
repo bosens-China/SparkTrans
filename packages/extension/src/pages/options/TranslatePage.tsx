@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/src/components/ui/button';
+import { ConfirmDialog } from '@/src/components/ui/confirm-dialog';
 import { CodeIcon, LayersIcon, TrashIcon } from '@/src/components/ui/icons';
 import { ListRow, SectionList, StatusDot } from '@/src/components/ui/list';
 import { Switch } from '@/src/components/ui/switch';
@@ -16,9 +17,10 @@ interface TranslatePageProps {
 
 export function TranslatePage({ settings, saving, onUpdateCodeBlocks, onNotify }: TranslatePageProps) {
   const [clearing, setClearing] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const handleClear = async () => {
-    if (!confirm('确定清空一键翻译的本地缓存？')) return;
+    setConfirmOpen(false);
     setClearing(true);
     try {
       await clearCache('one_click');
@@ -72,12 +74,21 @@ export function TranslatePage({ settings, saving, onUpdateCodeBlocks, onNotify }
           title="一键翻译本地缓存"
           description="已翻译过的网页片段保存在本地 IndexedDB，命中时零开销秒开显示。"
           right={
-            <Button size="xs" variant="destructive" disabled={saving || clearing} onClick={() => void handleClear()}>
+            <Button size="xs" variant="destructive" disabled={saving || clearing} onClick={() => setConfirmOpen(true)}>
               {clearing ? '清空中…' : '清空缓存'}
             </Button>
           }
         />
       </SectionList>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="清空一键翻译缓存"
+        description="确定清空一键翻译的本地缓存？清空后再次翻译网页将重新请求模型。"
+        confirmLabel="清空缓存"
+        onConfirm={() => void handleClear()}
+      />
     </div>
   );
 }

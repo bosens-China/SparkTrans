@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
 import { Button } from '@/src/components/ui/button';
 import { Card } from '@/src/components/ui/card';
-import { Input, Select } from '@/src/components/ui/fields';
+import { CollapsiblePanel } from '@/src/components/ui/collapsible';
+import { Input } from '@/src/components/ui/fields';
+import { Select } from '@/src/components/ui/select';
 import { ArrowLeftIcon } from '@/src/components/ui/icons';
 import type { NotifyFn } from '@/src/components/ui/toast';
 import { requiredContextProfileSchema, type Profile } from '@/src/services/config';
@@ -174,21 +176,18 @@ export function ProviderEditor({
 
         <Card className="flex flex-col gap-5">
           <div className="grid gap-5 sm:grid-cols-2">
-            <label className="grid gap-2 text-xs font-medium text-[var(--text)]">
+            <div className="grid gap-2 text-xs font-medium text-[var(--text)]">
               <span>服务商预设</span>
               <Select
-                aria-label="服务商"
+                ariaLabel="服务商"
                 value={editingProfile.provider}
-                onChange={(e) => chooseProvider(e.target.value)}
-              >
-                <option value="custom">自定义 OpenAI 兼容接口</option>
-                {catalog.providers.map((provider) => (
-                  <option key={provider.id} value={provider.id}>
-                    {provider.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
+                onValueChange={chooseProvider}
+                options={[
+                  { value: 'custom', label: '自定义 OpenAI 兼容接口' },
+                  ...catalog.providers.map((provider) => ({ value: provider.id, label: provider.name })),
+                ]}
+              />
+            </div>
 
             <label className="grid gap-2 text-xs font-medium text-[var(--text)]">
               <span>配置名称</span>
@@ -274,11 +273,8 @@ export function ProviderEditor({
             </div>
           </div>
 
-          <details className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/50 px-4 py-3">
-            <summary className="cursor-pointer text-xs font-medium text-[var(--text-muted)] select-none">
-              高级参数（Temperature / 并发 / 超时）
-            </summary>
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+          <CollapsiblePanel title="高级参数（Temperature / 并发 / 超时）">
+            <div className="grid gap-4 sm:grid-cols-3">
               <label className="grid gap-2 text-xs font-medium text-[var(--text)]">
                 <span>Temperature</span>
                 <Input
@@ -312,7 +308,7 @@ export function ProviderEditor({
                 />
               </label>
             </div>
-          </details>
+          </CollapsiblePanel>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <Button disabled={testing || saving} onClick={() => void handleTest()}>

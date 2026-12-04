@@ -4,6 +4,7 @@ import { ChatGPTBridgeCard } from '@/src/components/providers/ChatGPTBridgeCard'
 import { Badge } from '@/src/components/ui/badge';
 import { Button } from '@/src/components/ui/button';
 import { Card } from '@/src/components/ui/card';
+import { ConfirmDialog } from '@/src/components/ui/confirm-dialog';
 import { KeyIcon, PlusIcon, RefreshIcon } from '@/src/components/ui/icons';
 import { ListRow, SectionList, StatusDot } from '@/src/components/ui/list';
 import { Switch } from '@/src/components/ui/switch';
@@ -58,6 +59,7 @@ export function ProvidersPage({
   onNotify,
 }: ProvidersPageProps) {
   const [editingProfile, setEditingProfile] = useState<Profile | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Profile | null>(null);
   const openEditor = (target: Profile) => setEditingProfile(target);
   if (editingProfile) {
     return (
@@ -181,12 +183,7 @@ export function ProvidersPage({
                       variant="ghost"
                       disabled={saving}
                       className="hover:text-rose-600"
-                      onClick={() => {
-                        if (!confirm('确定删除此供应商配置？')) return;
-                        void onRemove(p.id).then((ok) => {
-                          if (ok) onNotify(`已删除供应商「${p.name}」。`, 'success');
-                        });
-                      }}
+                      onClick={() => setPendingDelete(p)}
                     >
                       删除
                     </Button>
@@ -207,6 +204,24 @@ export function ProvidersPage({
           })}
         </SectionList>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        title="删除供应商配置"
+        description={`确定删除供应商「${pendingDelete?.name ?? ''}」？`}
+        confirmLabel="删除"
+        onConfirm={() => {
+          const target = pendingDelete;
+          setPendingDelete(null);
+          if (!target) return;
+          void onRemove(target.id).then((ok) => {
+            if (ok) onNotify(`已删除供应商「${target.name}」。`, 'success');
+          });
+        }}
+      />
     </div>
   );
 }

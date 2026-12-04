@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/src/components/ui/button';
 import { Card, CardDescription, CardTitle } from '@/src/components/ui/card';
+import { CollapsiblePanel } from '@/src/components/ui/collapsible';
 import { Textarea } from '@/src/components/ui/fields';
 import { PromptIcon } from '@/src/components/ui/icons';
 import type { NotifyFn } from '@/src/components/ui/toast';
@@ -73,11 +74,8 @@ export function PromptPage({ value, saving, onSave, onNotify }: PromptPageProps)
         </div>
       </Card>
 
-      <details className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5">
-        <summary className="cursor-pointer text-xs font-medium text-[var(--text)] select-none">
-          查看注入后的完整系统提示词预览
-        </summary>
-        <div className="mt-4 flex flex-col gap-4">
+      <CollapsiblePanel title="查看注入后的完整系统提示词预览" className="rounded-xl bg-[var(--surface)] px-4 py-3.5">
+        <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             <div className="text-[11px] font-medium text-[var(--text-muted)]">一键翻译模式（JSONL + 节点标记保护）</div>
             <pre className="overflow-x-auto rounded-lg bg-[var(--surface-muted)] p-3.5 font-mono text-[11px] leading-relaxed text-[var(--text)] whitespace-pre-wrap">
@@ -91,7 +89,7 @@ export function PromptPage({ value, saving, onSave, onNotify }: PromptPageProps)
             </pre>
           </div>
         </div>
-      </details>
+      </CollapsiblePanel>
     </div>
   );
 }
