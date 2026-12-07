@@ -109,6 +109,56 @@ try {
   await save.click();
   await settings.waitForFunction(() => document.querySelectorAll('.profile').length === 2);
 
+  await settings.getByRole('button', { name: '缓存', exact: true }).click();
+  await settings.getByText('暂无任何翻译缓存').waitFor();
+  await settings.evaluate(async () => {
+    const request = indexedDB.open('sparktrans');
+    await new Promise((resolve, reject) => {
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction('translation_cache', 'readwrite');
+        const store = tx.objectStore('translation_cache');
+        for (const [key, mode] of [
+          ['match', 'one_click'],
+          ['hidden', 'one_click'],
+          ['reader', 'immersive'],
+        ]) {
+          store.put({
+            key,
+            mode,
+            version: 2,
+            title: key,
+            domain: 'example.test',
+            results: {},
+            size: 10,
+            accessedAt: Date.now(),
+          });
+        }
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+  });
+  await settings.getByRole('button', { name: '刷新', exact: true }).click();
+  await settings.getByText('example.test', { exact: true }).waitFor();
+  await settings.getByLabel('搜索域名或页面标题').fill('match');
+  await settings.getByRole('combobox', { name: '筛选翻译模式' }).click();
+  await settings.getByRole('option', { name: '一键翻译' }).click();
+  await settings.getByRole('button', { name: '清空', exact: true }).click();
+  const confirmation = settings.getByRole('alertdialog');
+  await confirmation.getByText(/2 条一键翻译缓存。其中 1 条未显示/).waitFor();
+  await confirmation.getByRole('button', { name: '清空', exact: true }).click();
+  await settings.getByText('已清理「example.test」的 2 条缓存。').waitFor();
+  await settings.getByLabel('搜索域名或页面标题').fill('');
+  await settings.getByRole('combobox', { name: '筛选翻译模式' }).click();
+  await settings.getByRole('option', { name: '沉浸阅读' }).click();
+  await settings.getByRole('button', { name: '查看明细' }).click();
+  await settings.getByText('reader', { exact: true }).waitFor();
+
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${id}/popup.html`);
   await popup.getByRole('button', { name: '一键翻译' }).waitFor();

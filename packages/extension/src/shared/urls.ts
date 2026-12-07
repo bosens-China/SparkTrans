@@ -21,15 +21,51 @@ export function isLocalBridgeUrl(value: string): boolean {
   }
 }
 
+const TRACKING_QUERY_PARAMS = new Set([
+  'fbclid',
+  'gclid',
+  'dclid',
+  'gbraid',
+  'wbraid',
+  'msclkid',
+  'twclid',
+  'igshid',
+  'mc_cid',
+  'mc_eid',
+]);
+
+function isTrackingQueryParam(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith('utm_') || TRACKING_QUERY_PARAMS.has(lower);
+}
+
+function cleanSearch(url: URL): string {
+  if (!url.search) return '';
+  const parts = url.search.slice(1).split('&');
+  const kept = parts.filter((part) => {
+    const [rawKey] = part.split('=', 1);
+    // Decode only the key for classification. Retain the original serialized segment.
+    const key = new URLSearchParams(`k=${rawKey}`).get('k')!;
+    return !isTrackingQueryParam(key);
+  });
+  if (kept.length === parts.length) return url.search;
+  return kept.some(Boolean) ? `?${kept.join('&')}` : '';
+}
+
 export function normalizePageCacheUrl(value?: string): string | undefined {
   if (!value) return undefined;
   try {
     const url = new URL(value);
     const keepHash = url.hash.startsWith('#/') || url.hash.startsWith('#!');
-    return `${url.origin}${url.pathname}${url.search}${keepHash ? url.hash : ''}`;
+    return `${url.origin}${url.pathname}${cleanSearch(url)}${keepHash ? url.hash : ''}`;
   } catch {
     return undefined;
   }
+}
+
+export function pageRouteKey(value?: string): string {
+  if (!value) return '';
+  return normalizePageCacheUrl(value) ?? value;
 }
 
 export function pageAvailability(tab?: { url?: string; status?: string }): 'loading' | 'ready' | 'unsupported' {

@@ -55,7 +55,9 @@ export function CachePage({ onNotify }: CachePageProps) {
   const [modeFilter, setModeFilter] = useState<'all' | TranslationMode>('all');
   const [expandedDomains, setExpandedDomains] = useState<Record<string, boolean>>({});
   const [confirmState, setConfirmState] = useState<
-    { kind: 'all' } | { kind: 'domain'; group: DomainGroup; modeText: string } | null
+    | { kind: 'all' }
+    | { kind: 'domain'; domain: string; label: string; mode?: TranslationMode; description: string }
+    | null
   >(null);
 
   const cachesQuery = useQuery({
@@ -140,8 +142,14 @@ export function CachePage({ onNotify }: CachePageProps) {
   const totalDomains = new Set(entries.map((item) => item.domain || UNKNOWN_CACHE_DOMAIN)).size;
 
   const handleClearDomain = (group: DomainGroup) => {
-    const modeText = modeFilter === 'one_click' ? '一键翻译' : modeFilter === 'immersive' ? '沉浸阅读' : '全部';
-    setConfirmState({ kind: 'domain', group, modeText });
+    const modeText = modeFilter === 'one_click' ? '一键翻译' : modeFilter === 'immersive' ? '沉浸阅读' : '';
+    const mode = modeFilter === 'all' ? undefined : modeFilter;
+    const total = entries.filter(
+      (entry) => (entry.domain || UNKNOWN_CACHE_DOMAIN) === group.domain && (!mode || entry.mode === mode),
+    ).length;
+    const hidden = total - group.entries.length;
+    const description = `将清空「${group.label}」的 ${total} 条${modeText}缓存。${hidden ? `其中 ${hidden} 条未显示在当前搜索结果中。` : ''}`;
+    setConfirmState({ kind: 'domain', domain: group.domain, label: group.label, mode, description });
   };
 
   const handleClearAll = () => {
@@ -157,9 +165,9 @@ export function CachePage({ onNotify }: CachePageProps) {
       clearAllMutation.mutate();
     } else {
       clearDomainMutation.mutate({
-        domain: current.group.domain,
-        label: current.group.label,
-        mode: modeFilter === 'all' ? undefined : modeFilter,
+        domain: current.domain,
+        label: current.label,
+        mode: current.mode,
       });
     }
   };
@@ -354,7 +362,7 @@ export function CachePage({ onNotify }: CachePageProps) {
           confirmState?.kind === 'all'
             ? `确定清空本地全部 ${entries.length} 条翻译缓存？`
             : confirmState?.kind === 'domain'
-              ? `确定清空「${confirmState.group.label}」的${confirmState.modeText}缓存（共 ${confirmState.group.entries.length} 条）？`
+              ? confirmState.description
               : ''
         }
         confirmLabel="清空"

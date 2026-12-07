@@ -21,7 +21,8 @@ export interface CacheEntry {
 }
 
 const DB_NAME = STORAGE.cacheDbName;
-const DB_VERSION = STORAGE.pageCacheVersion;
+const DB_VERSION = 3;
+const EVICTION_INDEX = 'accessedAt_size';
 const STORE = STORAGE.cacheStoreName;
 const PAGE_CACHE_VERSION = STORAGE.pageCacheVersion;
 const MAX_ENTRIES = LIMITS.defaultCacheEntries;
@@ -39,14 +40,13 @@ function entryByteSize(results: Record<string, string>, usage?: UsageSummary[]):
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE)) {
-        db.createObjectStore(STORE, { keyPath: 'key' });
-        return;
-      }
-      const store = request.transaction?.objectStore(STORE);
-      if (!store) return;
+      const store = db.objectStoreNames.contains(STORE)
+        ? request.transaction!.objectStore(STORE)
+        : db.createObjectStore(STORE, { keyPath: 'key' });
+      store.createIndex(EVICTION_INDEX, ['accessedAt', 'size']);
+      if (event.oldVersion !== 1) return;
       const cursorRequest = store.openCursor();
       cursorRequest.onsuccess = () => {
         const cursor = cursorRequest.result;
@@ -131,6 +131,38 @@ export async function readCaches(keys: string[]): Promise<Map<string, CacheEntry
   }
 }
 
+// The compound index contains everything needed for eviction without cloning unrelated translations.
+function putWithinLimits(
+  store: IDBObjectStore,
+  replacements: Map<string, CacheEntry>,
+  limits: { entries: number; bytes: number },
+) {
+  if (!replacements.size) return;
+  const entries: { key: string; accessedAt: number; size: number }[] = [];
+  const request = store.index(EVICTION_INDEX).openKeyCursor();
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (cursor) {
+      const key = cursor.primaryKey as string;
+      const [accessedAt, size] = cursor.key as [number, number];
+      if (!replacements.has(key)) entries.push({ key, accessedAt, size });
+      cursor.continue();
+      return;
+    }
+
+    entries.push(...replacements.values());
+    entries.sort((a, b) => a.accessedAt - b.accessedAt);
+    let bytes = entries.reduce((sum, entry) => sum + entry.size, 0);
+    for (let i = 0; i < entries.length && (entries.length - i > limits.entries || bytes > limits.bytes); i++) {
+      const oldest = entries[i]!;
+      bytes -= oldest.size;
+      store.delete(oldest.key);
+      replacements.delete(oldest.key);
+    }
+    for (const entry of replacements.values()) store.put(entry);
+  };
+}
+
 export async function writeCache(
   key: string,
   mode: TranslationMode,
@@ -162,43 +194,18 @@ export async function writeCaches(
       const tx = db.transaction(STORE, 'readwrite');
       const store = tx.objectStore(STORE);
       for (const key of invalidate) store.delete(key);
-      const request = store.getAll();
-      request.onsuccess = () => {
-        const replacements = new Map(
-          items.map((item) => {
-            const version = item.mode === 'one_click' ? (item.version ?? PAGE_CACHE_VERSION) : item.version;
-            return [
-              item.key,
-              {
-                ...item,
-                ...(version !== undefined ? { version } : {}),
-                accessedAt: Date.now(),
-                size: entryByteSize(item.results, item.usage),
-              } satisfies CacheEntry,
-            ];
-          }),
-        );
-        const existing = request.result as CacheEntry[];
-        const entries: CacheEntry[] = [];
-        for (const entry of existing) {
-          if (isLegacyOneClickEntry(entry)) {
-            store.delete(entry.key);
-            continue;
-          }
-          if (!replacements.has(entry.key)) entries.push(entry);
-        }
-        entries.push(...replacements.values());
-        entries.sort((a, b) => a.accessedAt - b.accessedAt);
-        let bytes = entries.reduce((sum, item) => sum + item.size, 0);
-        while (entries.length > limits.entries || bytes > limits.bytes) {
-          const oldest = entries.shift();
-          if (!oldest) break;
-          bytes -= oldest.size;
-          store.delete(oldest.key);
-          replacements.delete(oldest.key);
-        }
-        for (const entry of replacements.values()) store.put(entry);
-      };
+      const replacements = new Map<string, CacheEntry>();
+      for (const item of items) {
+        const entry: CacheEntry = {
+          ...item,
+          ...(item.mode === 'one_click' ? { version: item.version ?? PAGE_CACHE_VERSION } : {}),
+          accessedAt: Date.now(),
+          size: entryByteSize(item.results, item.usage),
+        };
+        if (entry.size <= limits.bytes && !isLegacyOneClickEntry(entry)) replacements.set(entry.key, entry);
+        else replacements.delete(entry.key);
+      }
+      putWithinLimits(store, replacements, limits);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
@@ -222,22 +229,9 @@ export async function mergePageCache(
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
       const store = tx.objectStore(STORE);
-      const request = store.getAll();
+      const request = store.get(key);
       request.onsuccess = () => {
-        const existingList = request.result as CacheEntry[];
-        let current: CacheEntry | undefined;
-        const entries: CacheEntry[] = [];
-        for (const entry of existingList) {
-          if (isLegacyOneClickEntry(entry)) {
-            store.delete(entry.key);
-            continue;
-          }
-          if (entry.key === key) {
-            current = entry;
-          } else {
-            entries.push(entry);
-          }
-        }
+        const current = request.result as CacheEntry | undefined;
         const mergedResults: Record<string, string> = { ...(current?.results ?? {}) };
         for (const delKey of deletes) delete mergedResults[delKey];
         for (const [unitHash, value] of Object.entries(updates)) mergedResults[unitHash] = value;
@@ -260,18 +254,17 @@ export async function mergePageCache(
           ...(meta?.url || current?.url ? { url: meta?.url ?? current?.url } : {}),
           ...(meta?.title || current?.title ? { title: meta?.title ?? current?.title } : {}),
         };
-        entries.push(next);
-        entries.sort((a, b) => a.accessedAt - b.accessedAt);
-        let bytes = entries.reduce((sum, item) => sum + item.size, 0);
-        let kept = true;
-        while (entries.length > limits.entries || bytes > limits.bytes) {
-          const oldest = entries.shift();
-          if (!oldest) break;
-          bytes -= oldest.size;
-          store.delete(oldest.key);
-          if (oldest.key === key) kept = false;
+        if (next.size > limits.bytes) {
+          if (current && deletes.length) {
+            for (const unitHash of deletes) delete current.results[unitHash];
+            if (Object.keys(current.results).length) {
+              current.size = entryByteSize(current.results, current.usage);
+              store.put(current);
+            } else store.delete(key);
+          }
+          return;
         }
-        if (kept) store.put(next);
+        putWithinLimits(store, new Map([[key, next]]), limits);
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);

@@ -1,5 +1,7 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { IDBFactory } from 'fake-indexeddb';
+import { STORAGE } from '@/src/shared/constants';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   cacheKey,
   clearCache,
@@ -80,9 +82,15 @@ describe('translation cache', () => {
     expect((await listCaches()).map((item) => item.key)).toEqual(['k2']);
   });
 
-  it('normalizes page cache URLs by stripping anchor hashes while keeping SPA hash routes', () => {
+  it('normalizes page cache URLs by stripping anchor hashes and tracking params while keeping routes and business params', () => {
     expect(normalizePageCacheUrl('https://docs.dev/guide#安装')).toBe('https://docs.dev/guide');
     expect(normalizePageCacheUrl('https://docs.dev/guide?v=2#配置')).toBe('https://docs.dev/guide?v=2');
+    expect(normalizePageCacheUrl('https://docs.dev/guide?utm_source=x&utm_medium=social#top')).toBe(
+      'https://docs.dev/guide',
+    );
+    expect(normalizePageCacheUrl('https://docs.dev/guide?ref=main&fbclid=abc&gclid=xyz&page=2')).toBe(
+      'https://docs.dev/guide?ref=main&page=2',
+    );
     expect(normalizePageCacheUrl('https://app.dev/#/orders')).toBe('https://app.dev/#/orders');
     expect(normalizePageCacheUrl('https://app.dev/#!/settings?tab=1')).toBe('https://app.dev/#!/settings?tab=1');
     expect(normalizePageCacheUrl('not-a-url')).toBeUndefined();
@@ -104,4 +112,62 @@ describe('translation cache', () => {
     const all = await listCaches();
     expect(all.map((item) => item.key).sort()).toEqual(['immersive-1', 'page-1']);
   });
+  it('preserves raw business query bytes while stripping tracking keys', () => {
+    const clean = 'https://docs.dev/find?q=a%20b&q=a+b&encoded=%7e&flag&data=x%26y&broken=%GG';
+    expect(normalizePageCacheUrl(clean.replace('&flag', '&%75TM_source=x&flag') + '&fbclid=7#top')).toBe(clean);
+  });
+
+  it('keeps existing entries when a single replacement exceeds the byte limit', async () => {
+    const limits = { entries: 3, bytes: 200 };
+    await writeCache('other', 'immersive', { a: 'keep' }, limits);
+    await writeCaches(
+      [
+        { key: 'other', mode: 'immersive', results: { a: 'x'.repeat(201) } },
+        { key: 'small', mode: 'immersive', results: { b: 'small' } },
+      ],
+      limits,
+    );
+    expect((await readCache('other'))?.results).toEqual({ a: 'keep' });
+    expect((await readCache('small'))?.results).toEqual({ b: 'small' });
+    await mergePageCache('page', { keep: 'ok', stale: 'old' }, [], limits);
+    await mergePageCache('page', { large: 'x'.repeat(201) }, ['stale'], limits);
+    expect((await readCache('page'))?.results).toEqual({ keep: 'ok' });
+    await mergePageCache('page', { large: 'x'.repeat(201) }, ['keep'], limits);
+    expect(await readCache('page')).toBeUndefined();
+    await mergePageCache('oversized', { large: 'x'.repeat(201) }, [], limits);
+    expect((await listCaches()).map((entry) => entry.key).sort()).toEqual(['other', 'small']);
+  });
+});
+
+it('upgrades a v2 database and evicts using index keys without loading unrelated translations', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open(STORAGE.cacheDbName, 2);
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore(STORAGE.cacheStoreName, { keyPath: 'key' });
+        store.put({ key: 'old-page', mode: 'one_click', version: 2, accessedAt: 1, size: 10, results: { old: '旧' } });
+        store.put({ key: 'other', mode: 'immersive', accessedAt: 2, size: 1000, results: { big: 'x'.repeat(1000) } });
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+      request.onerror = () => reject(request.error);
+    });
+    expect((await readCache('old-page'))?.results).toEqual({ old: '旧' });
+    const readAll = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+    const cursor = vi.spyOn(IDBObjectStore.prototype, 'openCursor');
+    const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+    await mergePageCache('old-page', { added: '新' });
+    await writeCache('new', 'immersive', { x: 'new' }, { entries: 2, bytes: 2000 });
+    expect(readAll).not.toHaveBeenCalled();
+    expect(cursor).not.toHaveBeenCalled();
+    expect(get.mock.calls).toEqual([['old-page']]);
+    expect((await readCache('old-page'))?.results).toEqual({ old: '旧', added: '新' });
+    expect(await readCache('other')).toBeUndefined();
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });
