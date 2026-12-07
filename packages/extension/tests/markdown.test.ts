@@ -15,3 +15,14 @@ it('does not split a formula or close a longer fence too early', () => {
   expect(result[1]?.kind).toBe('code');
   expect(result[1]?.text).toContain('const x = 1;');
 });
+
+it('keeps indented code separate from prose and preserves the source between blocks', () => {
+  const source = ['    ```', '', '这段是正文', '', '标题', '----', '', '[label]: /example', '', '> a', '> b'].join(
+    '\n',
+  );
+  const units = markdownUnits(source);
+  expect(units.map((unit) => unit.kind)).toEqual(['code', 'text', 'text', 'text', 'text']);
+  expect(units[1]?.text.trim()).toBe('这段是正文');
+  expect(units[2]?.path).toEqual([0, 1, 0, 0, 0, 0, 0]);
+  expect(units.map((unit) => unit.text).join('')).toBe(source);
+});

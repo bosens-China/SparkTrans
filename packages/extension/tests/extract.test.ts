@@ -19,6 +19,17 @@ describe('extractArticle', () => {
     expect(dom.window.document.querySelector('code')?.className).toBe('language-js');
   });
 
+  it('preserves literal math placeholders in source text and links alongside a real formula', () => {
+    const { document } = new JSDOM(
+      '<main><p>SPARKMATH0TOKEN <a href="/SPARKMATH0TOKEN">示例</a></p><math><semantics><mi>x</mi><annotation encoding="application/x-tex">x+y</annotation></semantics></math></main>',
+      { url: 'https://example.com' },
+    ).window;
+    const { markdown } = extractArticle(document);
+    expect(markdown).toContain('SPARKMATH0TOKEN');
+    expect(markdown).toContain('https://example.com/SPARKMATH0TOKEN');
+    expect(markdown.match(/\$x\+y\$/g)).toHaveLength(1);
+  });
+
   it('keeps table and list structure while ignoring selection', () => {
     const dom = new JSDOM(
       '<title>Guide</title><main><p>First paragraph</p><p>Second paragraph</p><ul><li>One</li><li>Two</li></ul><table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>A</td><td>1</td></tr></tbody></table></main>',

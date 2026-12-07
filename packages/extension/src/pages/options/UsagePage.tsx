@@ -11,6 +11,9 @@ export function UsagePage({ usage, hasChatGPTProfile = false }: { usage: UsageRe
     .filter((item) => item.day === today)
     .reduce((sum, item) => sum + item.input + item.output, 0);
   const totalTokens = nonCache.reduce((sum, item) => sum + item.input + item.output, 0);
+  const chatTokens = nonCache
+    .filter((item) => item.source === 'chat')
+    .reduce((sum, item) => sum + item.input + item.output, 0);
 
   const totals = Object.values(
     nonCache.reduce<Record<string, { day: string; model: string; input: number; output: number; estimated: boolean }>>(
@@ -57,6 +60,11 @@ export function UsagePage({ usage, hasChatGPTProfile = false }: { usage: UsageRe
           <div className="mt-1 text-xl font-semibold tracking-tight text-[var(--text)]">
             {totalTokens.toLocaleString()} <span className="text-xs font-normal text-[var(--text-muted)]">tokens</span>
           </div>
+          {chatTokens > 0 && (
+            <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+              其中 AI 聊天 {chatTokens.toLocaleString()} tokens
+            </div>
+          )}
         </Card>
         <Card className="p-4">
           <div className="text-xs text-[var(--text-muted)]">缓存命中</div>

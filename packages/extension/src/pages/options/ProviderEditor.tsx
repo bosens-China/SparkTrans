@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
 import { Button } from '@/src/components/ui/button';
 import { Card } from '@/src/components/ui/card';
 import { CollapsiblePanel } from '@/src/components/ui/collapsible';
@@ -9,9 +10,11 @@ import type { NotifyFn } from '@/src/components/ui/toast';
 import { requiredContextProfileSchema, type Profile } from '@/src/services/config';
 import { findModel, type CatalogState } from '@/src/services/providers';
 import { LIMITS } from '@/src/shared/constants';
+import { normalizeBaseUrl } from '@/src/shared/urls';
 
 export function ProviderEditor({
   initialProfile,
+  bridgeUrl,
   isExisting,
   catalog,
   saving,
@@ -20,6 +23,7 @@ export function ProviderEditor({
   onNotify,
 }: {
   initialProfile: Profile;
+  bridgeUrl: string;
   isExisting: boolean;
   catalog: CatalogState;
   saving: boolean;
@@ -33,6 +37,15 @@ export function ProviderEditor({
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [showKey, setShowKey] = useState(false);
   const modelRequest = useRef(0);
+  const savedPlan = initialProfile.provider === BRIDGE_DEFAULTS.providerId ? initialProfile : undefined;
+  const presets = [
+    {
+      id: BRIDGE_DEFAULTS.providerId,
+      name: 'ChatGPT 套餐',
+      baseUrl: savedPlan?.baseUrl ?? `${normalizeBaseUrl(bridgeUrl)}/v1`,
+    },
+    ...catalog.providers,
+  ];
 
   const closeEditor = () => {
     modelRequest.current++;
@@ -46,7 +59,9 @@ export function ProviderEditor({
   };
 
   const chooseProvider = (providerId: string) => {
-    const provider = catalog.providers.find((item) => item.id === providerId);
+    if (providerId === editingProfile.provider) return;
+    const provider = presets.find((item) => item.id === providerId);
+    const plan = providerId === BRIDGE_DEFAULTS.providerId ? savedPlan : undefined;
     modelRequest.current++;
     setModelLoading(false);
     setAvailableModels([]);
@@ -58,8 +73,8 @@ export function ProviderEditor({
             name: old.name || provider?.name || '',
             baseUrl: provider?.baseUrl ?? '',
             apiKey: '',
-            model: '',
-            contextLength: undefined,
+            model: plan?.model ?? '',
+            contextLength: plan?.contextLength,
           }
         : old,
     );
@@ -184,7 +199,7 @@ export function ProviderEditor({
                 onValueChange={chooseProvider}
                 options={[
                   { value: 'custom', label: '自定义 OpenAI 兼容接口' },
-                  ...catalog.providers.map((provider) => ({ value: provider.id, label: provider.name })),
+                  ...presets.map((provider) => ({ value: provider.id, label: provider.name })),
                 ]}
               />
             </div>

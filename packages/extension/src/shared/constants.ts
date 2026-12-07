@@ -1,6 +1,9 @@
 export const DEFAULT_TRANSLATION_PROMPT =
   '请翻译为简体中文，允许意译、避免翻译腔；常见技术术语和专有名词保留英文原文。';
 
+export const DEFAULT_CHAT_PROMPT =
+  '请使用简体中文清晰回答，先给结论再展开细节；常见技术术语和专有名词保留英文原文。优先结合当前网页内容与译文作答，不确定的信息请直接说明，不要编造。';
+
 export const LIMITS = {
   contextLengthMin: 256,
   contextLengthMax: 100_000_000,
@@ -13,8 +16,18 @@ export const LIMITS = {
   requestTimeoutMax: 600,
   defaultRequestTimeout: 60,
   translationPromptMaxLength: 4000,
+  chatPromptMaxLength: 4000,
   defaultCacheEntries: 500,
   defaultCacheMegabytes: 100,
+  defaultChatMegabytes: 100,
+  chatStorageWarnRatio: 0.9,
+  chatMaxToolSteps: 6,
+  chatDomHtmlChunkChars: 12_000,
+  chatMarkdownSnapshotMaxChars: 24_000,
+  chatDrawerMinWidth: 420,
+  chatDrawerMaxWidth: 960,
+  chatDrawerDefaultWidth: 660,
+  chatSidebarWidth: 216,
   budgetSafetyMargin: 64,
 } as const;
 
@@ -35,6 +48,7 @@ export const TIMINGS = {
 } as const;
 
 export const TASK_STREAM_PORT_NAME = 'sparktrans-task-stream';
+export const CHAT_STREAM_PORT_NAME = 'sparktrans-chat-stream';
 
 export const STORAGE = {
   settingsLockName: 'sparktrans-settings',
@@ -44,6 +58,8 @@ export const STORAGE = {
   pageCacheVersion: 2,
   usageDbName: 'sparktrans_usage',
   usageStoreName: 'calls',
+  chatDbName: 'sparktrans_chat',
+  chatStoreName: 'conversations',
 } as const;
 
 const AD_CONTAINER_SELECTOR =
@@ -51,7 +67,7 @@ const AD_CONTAINER_SELECTOR =
 
 export const DOM_TRANSLATION = {
   adContainerSelector: AD_CONTAINER_SELECTOR,
-  excludedSelector: `script,style,noscript,template,svg,video,audio,canvas,iframe,object,embed,math,mjx-container,.katex,.katex-display,input,textarea,select,[contenteditable]:not([contenteditable="false" i]),[translate="no" i],.notranslate,[hidden],[aria-hidden="true" i],${AD_CONTAINER_SELECTOR}`,
+  excludedSelector: `[data-sparktrans-ui],script,style,noscript,template,svg,video,audio,canvas,iframe,object,embed,math,mjx-container,.katex,.katex-display,input,textarea,select,[contenteditable]:not([contenteditable="false" i]),[translate="no" i],.notranslate,[hidden],[aria-hidden="true" i],${AD_CONTAINER_SELECTOR}`,
   blockOwnerSelector:
     'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dt,dd,figcaption,div,section,article,header,footer,nav,main',
   visibilityAttributes: ['style', 'class', 'hidden', 'open', 'aria-hidden'],

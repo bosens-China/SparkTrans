@@ -1,5 +1,10 @@
 export type TranslationMode = 'one_click' | 'immersive';
 
+// Both injected entrypoints share this document in the extension's isolated world.
+export interface TranslationAwareDocument extends Document {
+  __sparkTransPageStatus?: () => PageStatusCode;
+}
+
 export type PageStatusCode = 'original' | 'running' | 'waiting' | 'translated' | 'partial' | 'restored';
 
 export interface PageTranslationStatus {

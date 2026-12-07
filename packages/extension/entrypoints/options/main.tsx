@@ -30,7 +30,7 @@ const indexRoute = createRoute({
   path: '/',
   component: () => <Navigate to="/providers" replace />,
 });
-const pageIds = ['providers', 'usage', 'prompt', 'translate', 'immersive', 'cache', 'about'] as const;
+const pageIds = ['providers', 'usage', 'prompt', 'translate', 'immersive', 'chat', 'cache', 'about'] as const;
 const routes = pageIds.map((page) =>
   createRoute({
     getParentRoute: () => rootRoute,

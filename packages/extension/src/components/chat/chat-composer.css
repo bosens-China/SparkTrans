@@ -1,0 +1,267 @@
+.composer-wrap {
+  padding: 6px 18px 12px;
+  background: var(--surface);
+  flex-shrink: 0;
+}
+.provider-alert {
+  border: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.primary-pill-btn {
+  align-self: flex-start;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--brand);
+  color: #ffffff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.primary-pill-btn:hover {
+  background: var(--brand-hover);
+}
+.composer {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 22px;
+  padding: 12px 14px 10px;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.045);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.chat-root[data-theme='dark'] .composer {
+  background: #202024;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+.composer:focus-within {
+  border-color: var(--brand-border);
+  box-shadow: 0 4px 18px rgba(77, 107, 254, 0.08);
+}
+.composer textarea {
+  width: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  min-height: 44px;
+  max-height: 168px;
+}
+.composer textarea::placeholder {
+  color: var(--text-muted);
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.send-circle {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--brand);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.14s ease,
+    opacity 0.14s ease,
+    transform 0.12s ease;
+}
+.send-circle:hover:not(:disabled) {
+  background: var(--brand-hover);
+}
+.send-circle:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.send-circle:disabled {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+.send-circle.stop {
+  background: var(--text);
+  color: var(--surface);
+}
+.composer-footnote {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* Top-center pill toast inside message area so it never overlaps the composer */
+.toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  z-index: 10;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.toast[data-tone='success'] {
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+.toast[data-tone='error'] {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+/* Secondary confirmation modal inside drawer */
+.confirm-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(17, 17, 19, 0.36);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.confirm-backdrop[data-open='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.confirm-card {
+  width: 100%;
+  max-width: 310px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 18px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transform: scale(0.95) translateY(6px);
+  transition: transform 200ms var(--ease-smooth);
+}
+.confirm-backdrop[data-open='true'] .confirm-card {
+  transform: scale(1) translateY(0);
+}
+.confirm-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.confirm-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.confirm-actions {
+  margin-top: 6px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.confirm-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+.confirm-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.confirm-btn.danger {
+  border-color: transparent;
+  background: #e11d48;
+  color: #ffffff;
+}
+.confirm-btn.danger:hover {
+  background: #be123c;
+  color: #ffffff;
+}
+/* Delegated instant hover tooltip */
+.chat-tooltip {
+  position: fixed;
+  z-index: 2147483647;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 20px));
+  white-space: normal;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #18181b;
+  color: #f4f4f5;
+  font-size: 11.5px;
+  line-height: 1.4;
+  word-break: break-word;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -100%) translateY(4px);
+  transition:
+    opacity 130ms ease,
+    transform 150ms var(--ease-smooth);
+}
+.chat-root[data-theme='dark'] .chat-tooltip {
+  background: #f4f4f5;
+  color: #18181b;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.chat-tooltip[data-placement='bottom'] {
+  transform: translate(-50%, 0) translateY(-4px);
+}
+.chat-tooltip[data-visible='true'] {
+  opacity: 1;
+  transform: translate(-50%, -100%) translateY(0);
+}
+.chat-tooltip[data-visible='true'][data-placement='bottom'] {
+  transform: translate(-50%, 0) translateY(0);
+}

@@ -84,5 +84,5 @@ Chrome MV3 会在 Service Worker 空闲约 30 秒后回收进程，后台任务�
 
 | 存储介质 | 存储内容 | 说明 |
 |---|---|---|
-| `chrome.storage.local` | 供应商配置列表（Profiles）、用户提示词模板、代码块翻译开关、沉浸阅读排版配置、每日模型目录缓存 | 读写轻快，便于 Popup / Options / Content Script / Background 同步感知变化 |
-| `IndexedDB` | `sparktrans/translation_cache` 保存翻译缓存和请求用量元数据；`sparktrans_usage/calls` 记录调用流水 | 配合 `unlimitedStorage` 权限支撑大容量文本与长期统计查询 |
+| `chrome.storage.local` | 供应商配置列表（Profiles）、翻译与聊天提示词、悬浮图标全局位置与隐藏域名列表、代码块翻译开关、沉浸阅读排版配置、每日模型目录缓存 | 读写轻快，便于 Popup / Options / Content Script / Background 同步感知变化 |
+| `IndexedDB` | `sparktrans/translation_cache` 保存翻译缓存（100 MB）；`sparktrans_chat/conversations` 保存按 URL 层级组织的 AI 对话（独立 100 MB）；`sparktrans_usage/calls` 记录翻译与聊天调用流水 | 统一存于扩展自身域下，配合 `unlimitedStorage` 权限支撑大容量文本与跨站管理 |

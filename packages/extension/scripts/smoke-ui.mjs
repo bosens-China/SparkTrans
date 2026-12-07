@@ -20,7 +20,12 @@ const translationGate = new Promise((resolve) => {
   releaseTranslation = resolve;
 });
 const server = http.createServer((req, res) => {
-  if (req.url === '/v1/chat/completions') {
+  if (req.url === '/v1/models') {
+    res.writeHead(req.headers.authorization === 'Bearer test-pairing' ? 200 : 401, {
+      'content-type': 'application/json',
+    });
+    res.end(JSON.stringify({ data: [{ id: 'plan-model' }] }));
+  } else if (req.url === '/v1/chat/completions') {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', async () => {
@@ -67,8 +72,19 @@ try {
               maxConcurrency: 3,
               requestTimeout: 60,
             },
+            {
+              id: 'plan',
+              name: 'ChatGPT 套餐',
+              provider: 'chatgpt-bridge',
+              baseUrl: `http://127.0.0.1:${port}/v1`,
+              apiKey: '',
+              model: 'plan-model',
+              contextLength: 1050000,
+            },
           ],
           activeProfileId: 'p',
+          bridgeUrl: `http://127.0.0.1:${port}`,
+          bridgePairing: { url: `http://127.0.0.1:${port}`, key: 'test-pairing' },
         },
       }),
     server.address().port,
@@ -83,6 +99,29 @@ try {
   await settings.waitForURL('**/options.html#/usage');
   await settings.goForward();
   await settings.waitForURL('**/options.html#/providers');
+  const editPlan = settings
+    .locator('.profile')
+    .filter({ hasText: 'ChatGPT 套餐' })
+    .getByRole('button', { name: '编辑' });
+  await editPlan.click();
+  const preset = settings.getByRole('combobox', { name: '服务商' });
+  await preset.getByText('ChatGPT 套餐', { exact: true }).waitFor();
+  await preset.click();
+  await settings.getByRole('option', { name: '自定义 OpenAI 兼容接口' }).click();
+  await preset.click();
+  await settings.getByRole('option', { name: 'ChatGPT 套餐', exact: true }).click();
+  if (
+    (await settings.getByLabel('模型 ID', { exact: true }).inputValue()) !== 'plan-model' ||
+    (await settings.getByLabel('上下文长度（Token）', { exact: true }).inputValue()) !== '1050000'
+  ) {
+    throw new Error('Switching back to the plan discarded its saved model or context length.');
+  }
+  await settings.getByRole('button', { name: '获取可用模型' }).click();
+  await settings.getByText(/已获取 1 个模型/).waitFor();
+  await settings.getByRole('button', { name: '保存并使用' }).click();
+  await editPlan.click();
+  await preset.getByText('ChatGPT 套餐', { exact: true }).waitFor();
+  await settings.getByRole('button', { name: '取消', exact: true }).click();
   await settings.getByRole('button', { name: '新增供应商' }).click();
   await settings.getByRole('combobox', { name: '服务商' }).click();
   await settings.getByRole('option', { name: '自定义 OpenAI 兼容接口' }).click();
@@ -107,7 +146,7 @@ try {
     throw new Error('Failed save discarded the provider draft.');
   }
   await save.click();
-  await settings.waitForFunction(() => document.querySelectorAll('.profile').length === 2);
+  await settings.waitForFunction(() => document.querySelectorAll('.profile').length === 3);
 
   await settings.getByRole('button', { name: '缓存', exact: true }).click();
   await settings.getByText('暂无任何翻译缓存').waitFor();

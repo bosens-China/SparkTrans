@@ -1,13 +1,23 @@
 import { copyTextToClipboard } from '@/src/dom/clipboard';
 import { extractArticle } from '@/src/dom/extract';
-import { notifyPageUrlChanged, pageStateInfo, resumeFollowUp, stopFollowUp, translatePage } from '@/src/dom/in-place';
+import {
+  notifyPageUrlChanged,
+  pageStateInfo,
+  pageStatus,
+  resumeFollowUp,
+  stopFollowUp,
+  translatePage,
+} from '@/src/dom/in-place';
 import { openReader } from '@/src/dom/reader';
 import { readSettings } from '@/src/services/config';
 import { TIMINGS } from '@/src/shared/constants';
 import { listenForMessage, messageErrorText } from '@/src/shared/messages';
 
+import type { TranslationAwareDocument } from '@/src/shared/types';
+
 function notifyPage(message: string, tone: 'success' | 'error' = 'error') {
   const host = document.createElement('div');
+  host.dataset.sparktransUi = 'toast';
   const shadow = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
   const palette =
@@ -26,6 +36,7 @@ export default defineUnlistedScript(() => {
   const scope = globalThis as typeof globalThis & { __sparkTransListener?: boolean };
   if (scope.__sparkTransListener) return;
   scope.__sparkTransListener = true;
+  (document as TranslationAwareDocument).__sparkTransPageStatus = () => pageStatus(document);
 
   listenForMessage((message) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return;

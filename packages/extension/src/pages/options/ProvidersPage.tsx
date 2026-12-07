@@ -65,6 +65,7 @@ export function ProvidersPage({
     return (
       <ProviderEditor
         initialProfile={editingProfile}
+        bridgeUrl={settings.bridgeUrl}
         isExisting={settings.profiles.some((p) => p.id === editingProfile.id)}
         catalog={catalog}
         saving={saving}

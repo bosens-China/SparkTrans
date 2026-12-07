@@ -1,5 +1,6 @@
 import { testConnection } from '@/src/core/model';
 import { startTaskSchema } from '@/src/core/tasks';
+import { createChatBackground } from '@/src/services/chat-background';
 import { pairedProfile, profileSchema, readSettings } from '@/src/services/config';
 import { fetchModels, syncCatalog } from '@/src/services/providers';
 import { LIMITS, TASK_STREAM_PORT_NAME } from '@/src/shared/constants';
@@ -23,6 +24,7 @@ const chrome = (
 const MENU_ONE_CLICK = 'one-click-translate';
 const MENU_IMMERSIVE = 'immersive-translate';
 const MENU_EXTRACT_MD = 'extract-markdown';
+const MENU_AI_CHAT = 'ai-chat';
 const DOCUMENT_URL_PATTERNS = ['http://*/*', 'https://*/*'];
 
 let creatingOffscreen: Promise<void> | undefined;
@@ -63,6 +65,13 @@ async function createContextMenus(): Promise<void> {
     enabled: false,
     documentUrlPatterns: DOCUMENT_URL_PATTERNS,
   });
+  browser.contextMenus.create({
+    id: MENU_AI_CHAT,
+    title: 'AI 聊天',
+    contexts: ['page', 'selection'],
+    enabled: false,
+    documentUrlPatterns: DOCUMENT_URL_PATTERNS,
+  });
 }
 
 let menuRevision = 0;
@@ -97,6 +106,7 @@ async function syncContextMenus(): Promise<void> {
       browser.contextMenus
         .update(MENU_EXTRACT_MD, { enabled: pageOk, title: `提取 Markdown${extractSuffix}` })
         .catch(() => {}),
+      browser.contextMenus.update(MENU_AI_CHAT, { enabled: pageOk, title: `AI 聊天${extractSuffix}` }).catch(() => {}),
     ]);
   } catch {
     /* 忽略菜单初始化前的竞态更新。 */
@@ -104,6 +114,11 @@ async function syncContextMenus(): Promise<void> {
 }
 
 export default defineBackground(() => {
+  const chatBg = createChatBackground({
+    ensureOffscreen: ensureTaskWorker,
+    hasOffscreen: () => chrome.offscreen.hasDocument(),
+  });
+
   browser.runtime.onInstalled.addListener(() => {
     void createContextMenus().then(() => syncContextMenus());
     void syncCatalog(false);
@@ -131,6 +146,7 @@ export default defineBackground(() => {
     if (!tab?.id || typeof info.menuItemId !== 'string') return;
     const tabId = tab.id;
     const isExtract = info.menuItemId === MENU_EXTRACT_MD;
+    const isChat = info.menuItemId === MENU_AI_CHAT;
     const availability = pageAvailability(tab);
     if (availability === 'loading') {
       void browser.action.setTitle({ tabId, title: '页面仍在加载，请稍后再试。' });
@@ -140,11 +156,21 @@ export default defineBackground(() => {
       void browser.action.setBadgeText({ tabId, text: '!' });
       void browser.action.setTitle({
         tabId,
-        title: isExtract ? '当前页面不支持提取 Markdown。' : '当前页面不支持翻译。',
+        title: isExtract
+          ? '当前页面不支持提取 Markdown。'
+          : isChat
+            ? '当前页面不支持 AI 聊天。'
+            : '当前页面不支持翻译。',
       });
       return;
     }
     void (async () => {
+      if (isChat) {
+        const res = await chatBg.openDrawerInTab(tabId);
+        if (!res.ok) throw new Error(res.error);
+        void browser.action.setBadgeText({ tabId, text: '' });
+        return;
+      }
       if (!isExtract) {
         const settings = await readSettings();
         const activeProfile = settings.profiles.find((p) => p.id === settings.activeProfileId);
@@ -173,6 +199,7 @@ export default defineBackground(() => {
   const taskPorts = new Map<string, Set<TaskStreamPort>>();
 
   browser.runtime.onConnect.addListener((port) => {
+    if (chatBg.handleConnect(port)) return;
     if (port.name !== TASK_STREAM_PORT_NAME) return;
     let subscribedTaskId: string | null = null;
     let disconnected = false;
@@ -248,9 +275,11 @@ export default defineBackground(() => {
     });
   });
 
-  listenForMessage((message) => {
+  listenForMessage((message, sender) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return;
-    if ('target' in message && message.target === 'translation-worker') return;
+    if ('target' in message && (message.target === 'translation-worker' || message.target === 'chat-worker')) return;
+    const chatResponse = chatBg.handleMessage(message as Record<string, unknown>, sender);
+    if (chatResponse) return chatResponse;
     if (
       message.type === 'task-event' &&
       'event' in message &&

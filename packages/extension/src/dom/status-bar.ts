@@ -40,6 +40,7 @@ export function showTransientStatus(
 ): void {
   dismissTransientStatus();
   const host = document.createElement('div');
+  host.dataset.sparktransUi = 'status-bar';
   hooks?.ignoreHost?.(host);
   const shadow = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
@@ -61,6 +62,7 @@ export function createStatusBar(
 ): StatusBarHandle {
   dismissTransientStatus();
   const host = document.createElement('div');
+  host.dataset.sparktransUi = 'status-bar';
   hooks?.ignoreHost?.(host);
   const shadow = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');

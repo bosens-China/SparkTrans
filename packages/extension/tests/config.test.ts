@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
-import { changeSettings, requiredContextProfileSchema, settingsSchema } from '@/src/services/config';
+import {
+  changeSettings,
+  requiredContextProfileSchema,
+  resolveReadyProfile,
+  settingsSchema,
+} from '@/src/services/config';
 import { DEFAULT_TRANSLATION_PROMPT } from '@/src/shared/constants';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -101,4 +106,14 @@ it('serializes concurrent settings changes so neither one is lost', async () => 
     translateCodeBlocks: false,
     translationPreference: 'Translate into English',
   });
+});
+
+it('requires the selected chat profile to have a context length', () => {
+  const legacy = { id: 'legacy', name: 'Legacy', baseUrl: 'https://example.com', model: 'm', apiKey: '' };
+  const settings = settingsSchema.parse({
+    activeProfileId: legacy.id,
+    profiles: [legacy, { ...legacy, id: 'ready', contextLength: 8192 }],
+  });
+  expect(resolveReadyProfile(settings)).toBeUndefined();
+  expect(resolveReadyProfile({ ...settings, activeProfileId: 'ready' })?.id).toBe('ready');
 });

@@ -54,6 +54,7 @@ export async function openReader(
   let taskId = response.id as string;
 
   const host = document.createElement('div');
+  host.dataset.sparktransUi = 'reader';
   const shadow = host.attachShadow({ mode: 'closed' });
   const themeStyle = document.createElement('style');
   const shellStyle = document.createElement('style');

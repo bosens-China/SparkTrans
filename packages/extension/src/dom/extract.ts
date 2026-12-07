@@ -45,27 +45,37 @@ function visibleBody(document: Document): { root: HTMLElement; mathPlaceholders:
   const styleOf = (element: Element) => document.defaultView?.getComputedStyle(element);
   const hidesSubtree = (element: Element, style: CSSStyleDeclaration | undefined) =>
     element.matches(
-      '[hidden],[aria-hidden="true" i],script,style,noscript,template,textarea,input,select,svg,video,audio,canvas,iframe,object,embed',
+      '[data-sparktrans-ui],[hidden],[aria-hidden="true" i],script,style,noscript,template,textarea,input,select,svg,video,audio,canvas,iframe,object,embed',
     ) ||
     style?.display === 'none' ||
     style?.contentVisibility === 'hidden' ||
     style?.opacity === '0';
 
+  let mathPrefix = '';
+  function appendMath(math: MathPlaceholder, parent: Element) {
+    if (!mathPrefix) {
+      // Generated only on pages with math. getRandomValues also works on HTTP pages.
+      const source = document.body?.textContent ?? '';
+      do {
+        mathPrefix = `SPARKMATH${crypto.getRandomValues(new Uint32Array(4)).join('')}X`;
+      } while (source.includes(mathPrefix));
+    }
+    const token = `${mathPrefix}${mathPlaceholders.size}TOKEN`;
+    mathPlaceholders.set(token, math);
+    if (math.display) {
+      const block = copy.createElement('p');
+      block.textContent = token;
+      parent.append(block);
+    } else {
+      parent.append(copy.createTextNode(token));
+    }
+  }
+
   function appendVisible(element: Element, parent: Element) {
     const style = styleOf(element);
     if (element.matches('script[type^="math/tex" i]')) {
       const math = extractMathNode(element);
-      if (math) {
-        const token = `SPARKMATH${mathPlaceholders.size}TOKEN`;
-        mathPlaceholders.set(token, math);
-        if (math.display) {
-          const block = copy.createElement('p');
-          block.textContent = token;
-          parent.append(block);
-        } else {
-          parent.append(copy.createTextNode(token));
-        }
-      }
+      if (math) appendMath(math, parent);
       return;
     }
     if (hidesSubtree(element, style)) return;
@@ -74,15 +84,7 @@ function visibleBody(document: Document): { root: HTMLElement; mathPlaceholders:
     if (visible) {
       const math = extractMathNode(element);
       if (math) {
-        const token = `SPARKMATH${mathPlaceholders.size}TOKEN`;
-        mathPlaceholders.set(token, math);
-        if (math.display) {
-          const block = copy.createElement('p');
-          block.textContent = token;
-          parent.append(block);
-        } else {
-          parent.append(copy.createTextNode(token));
-        }
+        appendMath(math, parent);
         return;
       }
     }

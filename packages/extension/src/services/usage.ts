@@ -1,5 +1,7 @@
 import { STORAGE } from '@/src/shared/constants';
 
+export type UsageSource = 'translation' | 'chat';
+
 export interface UsageRecord {
   id: string;
   day: string;
@@ -8,6 +10,7 @@ export interface UsageRecord {
   output: number;
   estimated: boolean;
   cacheHit?: boolean;
+  source?: UsageSource;
 }
 
 const DATABASE = STORAGE.usageDbName;
@@ -32,6 +35,7 @@ export async function recordUsage(
   output: number,
   estimated: boolean,
   cacheHit = false,
+  source: UsageSource = 'translation',
 ): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
   const db = await openUsage();
@@ -46,6 +50,7 @@ export async function recordUsage(
         output,
         estimated,
         cacheHit,
+        source,
       } satisfies UsageRecord);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);

@@ -102,6 +102,10 @@ it('renders KaTeX math, GitHub alerts, footnotes, and ==highlight== cleanly', as
     '> [!WARNING]',
     '> 警告正文内容',
     '',
+    '<pre>\n[^sample]: literal\n</pre>',
+    '',
+    '再次引用[^note]。',
+    '',
     '[^note]: 这是脚注说明',
   ].join('\n');
   vi.stubGlobal('browser', {
@@ -152,6 +156,9 @@ it('renders KaTeX math, GitHub alerts, footnotes, and ==highlight== cleanly', as
   const fnRef = article.querySelector('.footnote-ref a') as HTMLAnchorElement;
   expect(fnRef).not.toBeNull();
   expect(fnRef.getAttribute('href')).toBe('#fn-1');
+  expect(article.querySelector('pre')?.textContent).toContain('[^sample]: literal');
+  expect(article.querySelector('#fnref-1-2')?.getAttribute('href')).toBe('#fn-1');
+  expect(article.querySelector('[aria-label="返回正文"]')?.getAttribute('href')).toBe('#fnref-1');
   expect(fnRef.hasAttribute('target')).toBe(false);
   expect(article.querySelector('section.footnotes li#fn-1')?.textContent).toContain('这是脚注说明');
 

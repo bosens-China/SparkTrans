@@ -3,8 +3,9 @@ import { clsx } from 'clsx';
 import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
 import { Button } from '@/src/components/ui/button';
 import { Select } from '@/src/components/ui/select';
-import { BookIcon, KeyIcon, SettingsIcon, TranslateIcon } from '@/src/components/ui/icons';
+import { BookIcon, SettingsIcon, TranslateIcon } from '@/src/components/ui/icons';
 import logo from '@/assets/logo.svg';
+import { PopupChatActions, PopupProviderPrompt, triggerChatDrawerInActiveTab } from './PopupChatActions';
 import { StatusDot } from '@/src/components/ui/list';
 import type { NoticeTone } from '@/src/components/ui/toast';
 import { changeSettings, defaults, readSettings, settingsSchema, type Settings } from '@/src/services/config';
@@ -40,6 +41,7 @@ function App() {
   const [usage, setUsage] = useState(0);
   const [pageStatus, setPageStatus] = useState<PageStatusCode>('original');
   const [watching, setWatching] = useState(false);
+  const [currentHost, setCurrentHost] = useState('');
   const noticeTimerRef = useRef<number | null>(null);
 
   const showNotice = (text: string, tone: NoticeTone = 'info', autoDismiss = tone === 'success') => {
@@ -75,6 +77,11 @@ function App() {
       if (current !== revision) return;
       const availability = pageAvailability(tab);
       setAvailability(availability);
+      try {
+        setCurrentHost(tab?.url ? new URL(tab.url).hostname.toLowerCase() : '');
+      } catch {
+        setCurrentHost('');
+      }
       setPageStatus('original');
       setWatching(false);
       if (availability !== 'ready' || !tab?.id) return;
@@ -176,6 +183,16 @@ function App() {
     }
   };
 
+  const openChatDrawer = async () => {
+    setBusy(true);
+    showNotice('');
+    const result = await triggerChatDrawerInActiveTab();
+    setBusy(false);
+    if (result.ok) window.close();
+    else if (result.info) showNotice(result.info, 'info', true);
+    else if (result.error) showNotice(result.error, 'error', false);
+  };
+
   const toggleFollowUp = async (action: 'stop-follow-up' | 'resume-follow-up') => {
     setBusy(true);
     try {
@@ -221,57 +238,33 @@ function App() {
             </span>
           )}
         </div>
-        <div className="group relative">
-          <Button size="xs" variant="ghost" aria-label="设置" onClick={() => void browser.runtime.openOptionsPage()}>
-            <SettingsIcon className="h-3.5 w-3.5" />
-          </Button>
-          <span
-            role="tooltip"
-            className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 whitespace-nowrap rounded-md bg-zinc-900 px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-md transition-opacity duration-100 delay-0 group-hover:opacity-100 group-hover:delay-100 group-focus-within:opacity-100 dark:bg-zinc-100 dark:text-zinc-900"
-          >
-            打开设置
-          </span>
-        </div>
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label="设置"
+          title="打开设置"
+          onClick={() => void browser.runtime.openOptionsPage()}
+        >
+          <SettingsIcon className="h-3.5 w-3.5" />
+        </Button>
       </header>
 
       {!loaded ? null : missingProvider ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-4 rounded-xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-        >
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5 text-[13px] font-medium">
-              <KeyIcon className="h-3.5 w-3.5 shrink-0" />
-              <span>尚未配置模型供应商</span>
-            </div>
-            <p className="text-[11px] leading-relaxed opacity-90">
-              请先在工作台添加 OpenAI、DeepSeek、OpenRouter 或本地模型，才能开始翻译网页。
-            </p>
-          </div>
-          <Button variant="primary" size="sm" className="w-full justify-center" onClick={openProvidersPage}>
-            前往配置供应商
-          </Button>
-        </div>
+        <PopupProviderPrompt
+          kind="missing-provider"
+          canOpenHistory={availability === 'ready'}
+          onOpenProviders={openProvidersPage}
+          onOpenHistory={() => void openChatDrawer()}
+        />
       ) : (
         <>
           {missingContext && (
-            <div
-              role="alert"
-              className="flex flex-col gap-3.5 rounded-xl border border-amber-200 bg-amber-50/90 p-3.5 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-            >
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-1.5 font-medium">
-                  <KeyIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span>当前模型缺少上下文长度</span>
-                </div>
-                <p className="text-[11px] leading-relaxed opacity-90">
-                  必须填写有效的上下文长度（Token），才能计算整篇与分段切分预算。
-                </p>
-              </div>
-              <Button variant="primary" size="xs" className="w-full justify-center" onClick={openProvidersPage}>
-                补充上下文长度
-              </Button>
-            </div>
+            <PopupProviderPrompt
+              kind="missing-context"
+              canOpenHistory={availability === 'ready'}
+              onOpenProviders={openProvidersPage}
+              onOpenHistory={() => void openChatDrawer()}
+            />
           )}
 
           {!missingContext && (
@@ -294,6 +287,18 @@ function App() {
                 <BookIcon className="h-3.5 w-3.5" />
                 沉浸阅读
               </Button>
+
+              <PopupChatActions
+                settings={settings}
+                currentHost={currentHost}
+                disabled={busy || availability !== 'ready'}
+                onOpenChat={() => void openChatDrawer()}
+                onRestored={(updated, message) => {
+                  setSettings(updated);
+                  showNotice(message, 'success');
+                }}
+                onError={(message) => showNotice(message, 'error', false)}
+              />
 
               {(canToggleFollowUp || canRetranslate) && (
                 <div className="flex gap-1.5">

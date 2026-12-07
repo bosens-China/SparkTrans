@@ -13,9 +13,16 @@ export function messageErrorText(error: unknown, fallback: string): string {
   return error.message;
 }
 
-export function listenForMessage(handle: (message: unknown) => Promise<unknown> | undefined): void {
-  browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
-    const response = handle(message);
+export interface ExtensionMessageSender {
+  tab?: { id?: number };
+  documentId?: string;
+}
+
+export function listenForMessage(
+  handle: (message: unknown, sender?: ExtensionMessageSender) => Promise<unknown> | undefined,
+): void {
+  browser.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+    const response = handle(message, sender);
     if (!response) return;
     void response.then(sendResponse, (error: unknown) => {
       sendResponse({ ok: false, error: messageErrorText(error, '扩展操作失败，请重试。') });

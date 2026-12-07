@@ -2,16 +2,8 @@ import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
-vi.mock('marked', () => ({
-  Marked: class {
-    use() {}
-    async parse(text: string) {
-      return `<p>${text}</p>`;
-    }
-    async parseInline(text: string) {
-      return text;
-    }
-  },
+vi.mock('@/src/dom/reader-md', () => ({
+  parseReaderMarkdown: async (text: string) => `<p>${text}</p>`,
 }));
 import { openReader } from '@/src/dom/reader';
 

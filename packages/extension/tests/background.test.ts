@@ -71,11 +71,12 @@ it('registers context menus with URL patterns, disables translation when unconfi
 
   await import('@/entrypoints/background');
   install!();
-  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(4));
   expect(create.mock.calls.map(([item]) => item.id)).toEqual([
     'one-click-translate',
     'immersive-translate',
     'extract-markdown',
+    'ai-chat',
   ]);
   expect(create.mock.calls.every(([item]) => item.documentUrlPatterns?.includes('https://*/*'))).toBe(true);
 
@@ -117,6 +118,7 @@ it('registers context menus with URL patterns, disables translation when unconfi
       ['one-click-translate', '一键翻译'],
       ['immersive-translate', '沉浸阅读'],
       ['extract-markdown', '提取 Markdown'],
+      ['ai-chat', 'AI 聊天'],
     ] as const) {
       await vi.waitFor(() => expect(update).toHaveBeenCalledWith(id, { enabled: status === 'complete', title }));
       if (status === 'loading') {

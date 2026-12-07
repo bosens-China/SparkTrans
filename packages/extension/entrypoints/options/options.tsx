@@ -10,10 +10,12 @@ import {
   InfoIcon,
   KeyIcon,
   PromptIcon,
+  SparkIcon,
   TranslateIcon,
 } from '@/src/components/ui/icons';
 import { AboutPage } from '@/src/pages/options/AboutPage';
 import { CachePage } from '@/src/pages/options/CachePage';
+import { ChatPage } from '@/src/pages/options/ChatPage';
 import { ImmersivePage } from '@/src/pages/options/ImmersivePage';
 import { PromptPage } from '@/src/pages/options/PromptPage';
 import { ProvidersPage } from '@/src/pages/options/ProvidersPage';
@@ -24,6 +26,7 @@ import {
   defaults,
   readSettings,
   settingsSchema,
+  type ChatSettings,
   type Profile,
   type ReaderSettings,
   type Settings,
@@ -32,12 +35,13 @@ import { bundledCatalogState, loadCatalog, syncCatalog, type CatalogState } from
 import { listUsage, type UsageRecord } from '@/src/services/usage';
 import { LIMITS, TIMINGS } from '@/src/shared/constants';
 
-type PageId = 'providers' | 'usage' | 'prompt' | 'translate' | 'immersive' | 'cache' | 'about';
+type PageId = 'providers' | 'usage' | 'prompt' | 'translate' | 'immersive' | 'chat' | 'cache' | 'about';
 
 const navItems: (NavItem & { id: PageId })[] = [
   { id: 'prompt', label: '提示词', group: '翻译', icon: <PromptIcon className="h-4 w-4" /> },
   { id: 'translate', label: '翻译', group: '翻译', icon: <TranslateIcon className="h-4 w-4" /> },
   { id: 'immersive', label: '沉浸阅读', group: '翻译', icon: <BookIcon className="h-4 w-4" /> },
+  { id: 'chat', label: 'AI 聊天', group: '对话', icon: <SparkIcon className="h-4 w-4" /> },
   { id: 'cache', label: '缓存', group: '翻译', icon: <DatabaseIcon className="h-4 w-4" /> },
   { id: 'providers', label: '供应商', group: '模型', icon: <KeyIcon className="h-4 w-4" /> },
   { id: 'usage', label: '用量', group: '观测', icon: <ChartIcon className="h-4 w-4" /> },
@@ -198,6 +202,16 @@ export function Options() {
     });
   };
 
+  const updateChat = async (patch: Partial<ChatSettings>) => {
+    return run(async () => {
+      const updated = await changeSettings((current) => ({
+        ...current,
+        chatSettings: { ...current.chatSettings, ...patch },
+      }));
+      setSettings(updated);
+    });
+  };
+
   const updateCodeBlocks = async (enabled: boolean) => {
     return run(async () => {
       const updated = await changeSettings((current) => ({ ...current, translateCodeBlocks: enabled }));
@@ -312,7 +326,14 @@ export function Options() {
             />
           ),
           prompt: (
-            <PromptPage value={settings.translationPreference} saving={saving} onSave={savePrompt} onNotify={notify} />
+            <PromptPage
+              value={settings.translationPreference}
+              chatValue={settings.chatSettings.prompt}
+              saving={saving}
+              onSave={savePrompt}
+              onSaveChat={(prompt) => updateChat({ prompt })}
+              onNotify={notify}
+            />
           ),
           translate: (
             <TranslatePage
@@ -325,6 +346,7 @@ export function Options() {
           immersive: (
             <ImmersivePage settings={settings} saving={saving} onUpdateReader={updateReader} onNotify={notify} />
           ),
+          chat: <ChatPage settings={settings} saving={saving} onUpdateChat={updateChat} onNotify={notify} />,
           cache: <CachePage onNotify={notify} />,
           about: <AboutPage />,
         }}
