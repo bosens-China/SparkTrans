@@ -9,6 +9,8 @@ import {
   type StoredChatGPTAccount,
 } from '../src/store/credentials';
 
+import { lockDataDirectory } from '../src/store/directory-lock';
+
 const tempDirs: string[] = [];
 
 async function makeTempDir(): Promise<string> {
@@ -134,4 +136,18 @@ describe('CredentialStore', () => {
     expect(snapshot.accounts).toHaveLength(1);
     expect(snapshot.accounts[0]?.clientId).toBe('oaiapp_2');
   });
+});
+
+it('locks one credential directory until its owner releases it', async () => {
+  const dir = await makeTempDir();
+  const release = await lockDataDirectory(dir);
+  try {
+    await expect(lockDataDirectory(dir)).rejects.toThrow('--data-dir');
+    const releaseOther = await lockDataDirectory(await makeTempDir());
+    await releaseOther();
+  } finally {
+    await release();
+  }
+  const releaseNext = await lockDataDirectory(dir);
+  await releaseNext();
 });

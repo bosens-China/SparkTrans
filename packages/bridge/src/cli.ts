@@ -1,3 +1,4 @@
+import { lockDataDirectory } from './store/directory-lock';
 import { serve } from '@hono/node-server';
 import { BRIDGE_DEFAULTS } from '@sparktrans/shared';
 import { BRIDGE_VERSION, createBridgeApp } from './app';
@@ -79,6 +80,7 @@ async function main(): Promise<void> {
     return;
   }
 
+  await lockDataDirectory(options.dataDir);
   const store = new CredentialStore(options.dataDir);
   const logger = createLogger();
   const { app, pairing } = createBridgeApp({

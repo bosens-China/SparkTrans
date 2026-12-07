@@ -28,3 +28,5 @@ Options:
 ```
 
 Credentials are stored locally with owner-only permissions (`0600`) and are never transmitted to any third-party server. The server binds strictly to `127.0.0.1` and rejects non-extension `Origin` headers.
+
+Run one bridge per credential directory. To run a second bridge at the same time, give it a separate port and `--data-dir`. After a forced termination, the directory lock expires after about one minute.

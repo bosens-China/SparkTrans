@@ -16,6 +16,7 @@ const external = [
   'zod',
   'pino',
   'pino-pretty',
+  'proper-lockfile',
   '@opencode-ai/models',
   '@opencode-ai/models/*',
 ];
