@@ -24,6 +24,7 @@ describe('Bridge Hono App', () => {
     const { app } = createBridgeApp({
       port: 17455,
       dataDir: dir,
+      fetchImpl: async () => new Response(null, { status: 503 }),
       logger: createLogger({ level: 'error' }),
     });
 
@@ -45,6 +46,7 @@ describe('Bridge Hono App', () => {
     const catalogRes = await app.request('/api/catalog');
     expect(catalogRes.status).toBe(200);
     const catalogJson = (await catalogRes.json()) as { data: { providers: Array<{ id: string }> } };
+    expect(catalogJson.data).toMatchObject({ source: 'bundled', refreshFailed: true });
     expect(catalogJson.data.providers.some((p) => p.id === 'openai')).toBe(true);
 
     const openApiRes = await app.request('/openapi.json');
@@ -77,6 +79,10 @@ describe('Bridge Hono App', () => {
       savedAt: new Date().toISOString(),
     });
 
+    let resumeUpstream!: () => void;
+    const afterHeartbeat = new Promise<void>((resolve) => {
+      resumeUpstream = resolve;
+    });
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === 'https://api.openai.com/v1/models') {
@@ -99,7 +105,9 @@ describe('Bridge Hono App', () => {
 
         const encoder = new TextEncoder();
         const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
+          async start(controller) {
+            controller.enqueue(encoder.encode(': heartbeat\n\n'));
+            await afterHeartbeat;
             controller.enqueue(encoder.encode('data: {"type":"response.output_text.delta","delta":"你"}\n\n'));
             controller.enqueue(encoder.encode('data: {"type":"response.output_text.delta","delta":"好"}\n\n'));
             controller.enqueue(
@@ -157,6 +165,14 @@ describe('Bridge Hono App', () => {
       }),
     });
     expect(streamRes.status).toBe(200);
+    const reader = streamRes.clone().body!.getReader();
+    await reader.read(); // initial assistant role
+    try {
+      expect(new TextDecoder().decode((await reader.read()).value)).toMatch(/^:/);
+    } finally {
+      resumeUpstream();
+      reader.releaseLock();
+    }
     const sseBody = await streamRes.text();
     expect(sseBody).toContain('"object":"chat.completion.chunk"');
     expect(sseBody).toContain('"content":"你好"');
@@ -196,5 +212,7 @@ describe('Bridge Hono App', () => {
     });
     expect(failed.status).toBe(429);
     expect(await failed.json()).toMatchObject({ error: { code } });
+    const deleted = await app.request('/api/auth/chatgpt/accounts/oaiapp_live', { method: 'DELETE', headers });
+    expect(await deleted.json()).toMatchObject({ data: { accounts: [], revokedRemotely: false } });
   });
 });

@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import 'fake-indexeddb/auto';
 import type { AddressInfo } from 'node:net';
 import { expect, it, vi } from 'vitest';
+import { runTranslation } from '@/src/core/task-runner';
 import { translateBatch, translationPrompt } from '@/src/core/model';
 import { listUsage } from '@/src/services/usage';
 
@@ -195,3 +196,42 @@ it.each(['active', 'no headers', 'stalled', 'cancelled'] as const)(
     }
   },
 );
+
+it('retries a transient fetch failure wrapped by the OpenAI SDK', async () => {
+  const fetch = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockResolvedValueOnce(
+      new Response(
+        'data: {"choices":[{"index":0,"delta":{"content":"你好"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+    );
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const profile = {
+      id: 'p',
+      name: 'test',
+      baseUrl: 'https://local.invalid/v1',
+      provider: 'custom',
+      apiKey: '',
+      model: 'gpt-test',
+      temperature: null,
+      maxConcurrency: 1,
+      requestTimeout: 5,
+    };
+    const result = await runTranslation(
+      [{ id: '0', kind: 'text', text: 'Hello' }],
+      200,
+      (batch, signal, onText) => translateBatch(profile, 'immersive', '', batch, signal, onText),
+      new AbortController().signal,
+      () => {},
+      1,
+      'immersive',
+    );
+    expect(result.status).toBe('completed');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

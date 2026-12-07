@@ -86,7 +86,7 @@ export function ChatGPTAccountList({
         title={pendingAccount?.signedIn ? '退出并移除 ChatGPT 账号' : '删除账号记录'}
         description={
           pendingAccount?.signedIn
-            ? `确定退出并移除 ChatGPT 账号“${pendingDisplayName}”？将吊销本机刷新令牌。`
+            ? `确定退出并移除 ChatGPT 账号“${pendingDisplayName}”？将删除本地记录，并尝试吊销远端刷新令牌。`
             : `确定删除账号记录“${pendingDisplayName}”？`
         }
         confirmLabel={pendingAccount?.signedIn ? '退出并移除' : '删除'}

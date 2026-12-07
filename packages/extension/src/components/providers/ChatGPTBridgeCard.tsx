@@ -252,11 +252,13 @@ export function ChatGPTBridgeCard({
 
   const deleteMutation = useMutation({
     mutationFn: (account: ChatGPTAccountSummary) => deleteChatGPTAccount(bridgeUrl, account.clientId, pairingKey),
-    onSuccess: (nextStatus) => {
+    onSuccess: ({ revokedRemotely, ...nextStatus }, account) => {
       queryClient.setQueryData(['bridge', 'status', bridgeUrl], nextStatus);
       setSelectedSlugOverride(null);
       void queryClient.invalidateQueries({ queryKey: ['bridge', 'models', bridgeUrl] });
-      onNotify('已退出并移除该 ChatGPT 账号。', 'success');
+      if (!account.signedIn) onNotify('已删除本地账号记录。', 'success');
+      else if (revokedRemotely) onNotify('已删除本地账号记录，并已吊销远端刷新令牌。', 'success');
+      else onNotify('已删除本地账号记录，未能确认远端刷新令牌已吊销。', 'info');
     },
     onError: (error) => {
       onNotify(error instanceof Error ? error.message : '删除账号失败。', 'error');

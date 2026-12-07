@@ -4,12 +4,14 @@ import {
   apiResponseSchema,
   bridgeHealthDataSchema,
   bridgePairingExchangeDataSchema,
+  chatgptDeleteDataSchema,
   chatgptModelsDataSchema,
   chatgptSignOutDataSchema,
   chatgptStartAuthDataSchema,
   chatgptStatusDataSchema,
   type BridgeHealthData,
   type BridgePairingExchangeData,
+  type ChatGPTDeleteData,
   type ChatGPTModelsData,
   type ChatGPTSignOutData,
   type ChatGPTStartAuthData,
@@ -122,11 +124,11 @@ export const deleteChatGPTAccount = async (
   bridgeUrl: string,
   clientId: string,
   pairingKey?: string,
-): Promise<ChatGPTStatusData> => {
+): Promise<ChatGPTDeleteData> => {
   const response = await createBridgeClient(bridgeUrl, pairingKey).api.auth.chatgpt.accounts[':clientId'].$delete({
     param: { clientId },
   });
-  return unwrapBridgeResponse(response, chatgptStatusDataSchema);
+  return unwrapBridgeResponse(response, chatgptDeleteDataSchema);
 };
 
 export const listChatGPTModels = async (

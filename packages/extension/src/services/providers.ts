@@ -2,6 +2,7 @@ import {
   apiResponseSchema,
   catalogDataSchema,
   parseModelsDevCatalog,
+  type CatalogData,
   type CatalogModel,
   type CatalogProvider,
 } from '@sparktrans/shared';
@@ -14,37 +15,13 @@ export type { CatalogModel };
 export type Provider = CatalogProvider;
 export { parseModelsDevCatalog };
 
-export interface CatalogState {
-  providers: Provider[];
-  generatedAt: string;
-  updatedAt: number;
-  source: 'remote' | 'bundled';
-}
+export type CatalogState = CatalogData;
 
 export const providers: Provider[] = catalog.providers;
 export const catalogGeneratedAt = catalog.generatedAt;
 export const MODELS_DEV_API_URL = 'https://models.dev/api.json';
 
-const cachedCatalogSchema = z.object({
-  providers: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        name: z.string().min(1),
-        baseUrl: z.string().min(1),
-        models: z.array(
-          z.object({
-            id: z.string().min(1),
-            name: z.string().min(1),
-            contextLength: z.number().int().positive(),
-          }),
-        ),
-      }),
-    )
-    .min(1),
-  generatedAt: z.string(),
-  updatedAt: z.number().nonnegative(),
-});
+const cachedCatalogSchema = catalogDataSchema.omit({ source: true, refreshFailed: true });
 
 export function bundledCatalogState(): CatalogState {
   return {
@@ -71,7 +48,7 @@ export async function loadCatalog(): Promise<CatalogState> {
   try {
     const stored = await storage.get(STORAGE.providerCatalogKey);
     const parsed = cachedCatalogSchema.safeParse(stored[STORAGE.providerCatalogKey]);
-    if (parsed.success) {
+    if (parsed.success && parsed.data.updatedAt > 0) {
       return { ...parsed.data, source: 'remote' };
     }
   } catch {
@@ -80,7 +57,23 @@ export async function loadCatalog(): Promise<CatalogState> {
   return bundledCatalogState();
 }
 
-let pendingSync: Promise<{ updated: boolean; catalog: CatalogState; error?: string }> | undefined;
+type SyncResult = { updated: boolean; catalog: CatalogState; error?: string };
+const pendingSync = new Map<string, Promise<SyncResult>>();
+
+async function saveCatalog(candidate: CatalogState): Promise<SyncResult> {
+  const storage = getLocalStorage();
+  if (!storage) return { updated: true, catalog: candidate };
+  const save = async () => {
+    const latest = await loadCatalog();
+    if (latest.updatedAt > candidate.updatedAt) return { updated: false, catalog: latest };
+    const { providers, generatedAt, updatedAt } = candidate;
+    await storage.set({ [STORAGE.providerCatalogKey]: { providers, generatedAt, updatedAt } });
+    return { updated: true, catalog: candidate };
+  };
+  // Settings and the background worker can finish a refresh in either order.
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(STORAGE.providerCatalogKey, save) : save();
+}
 
 async function fetchCatalogFromBridge(bridgeUrl: string, force: boolean): Promise<CatalogState | null> {
   try {
@@ -102,18 +95,25 @@ export async function syncCatalog(
   force = false,
   endpoint: string = MODELS_DEV_API_URL,
   bridgeUrl?: string,
-): Promise<{ updated: boolean; catalog: CatalogState; error?: string }> {
+): Promise<SyncResult> {
   const current = await loadCatalog();
   if (!force && current.source === 'remote' && Date.now() - current.updatedAt < TIMINGS.catalogRefreshIntervalMs) {
     return { updated: false, catalog: current };
   }
-  if (!force && pendingSync) return pendingSync;
+  const key = JSON.stringify([endpoint, bridgeUrl, force]);
+  const pending = pendingSync.get(key);
+  if (pending) return pending;
 
   const task = (async () => {
+    let fallback = current;
     try {
       let nextState: CatalogState | null = null;
       if (bridgeUrl && endpoint === MODELS_DEV_API_URL) {
-        nextState = await fetchCatalogFromBridge(bridgeUrl, force);
+        const bridge = await fetchCatalogFromBridge(bridgeUrl, force);
+        if (bridge?.source === 'remote' && bridge.updatedAt >= current.updatedAt) {
+          fallback = bridge;
+          if (!bridge.refreshFailed) nextState = bridge;
+        }
       }
 
       if (!nextState) {
@@ -132,31 +132,21 @@ export async function syncCatalog(
         };
       }
 
-      const storage = getLocalStorage();
-      if (storage) {
-        await storage
-          .set({
-            [STORAGE.providerCatalogKey]: {
-              providers: nextState.providers,
-              generatedAt: nextState.generatedAt,
-              updatedAt: nextState.updatedAt,
-            },
-          })
-          .catch(() => {});
-      }
-      return { updated: true, catalog: nextState };
+      return await saveCatalog(nextState);
     } catch (error) {
       return {
         updated: false,
-        catalog: current,
-        error: error instanceof Error ? error.message : '拉取远端模型目录失败。',
+        catalog: fallback,
+        error:
+          (error instanceof Error ? error.message : '同步失败') +
+          (fallback.source === 'bundled' ? '，已使用内置目录。' : '，已使用最近的缓存目录。'),
       };
     } finally {
-      pendingSync = undefined;
+      pendingSync.delete(key);
     }
   })();
 
-  if (!force) pendingSync = task;
+  pendingSync.set(key, task);
   return task;
 }
 

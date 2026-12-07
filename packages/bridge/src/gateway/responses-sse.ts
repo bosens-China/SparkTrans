@@ -21,6 +21,7 @@ export class ResponsesStreamError extends Error {
 }
 
 export interface ResponsesSseHandlers {
+  onActivity?: () => void;
   onDelta?: (delta: string) => void;
 }
 
@@ -144,6 +145,7 @@ export async function parseResponsesSseStream(
         reachedEnd = true;
         break;
       }
+      if (value.byteLength) handlers.onActivity?.();
       buffer += decoder.decode(value, { stream: true });
       let separatorIndex = findSseFrameSeparator(buffer);
       while (!completed && separatorIndex !== -1) {

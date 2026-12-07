@@ -158,8 +158,8 @@ export function createBridgeApp(deps: BridgeAppDependencies = {}) {
     })
     .delete('/auth/chatgpt/accounts/:clientId', async (c) => {
       const clientId = c.req.param('clientId');
-      await auth.deleteAccount(clientId);
-      return okResponse(c, await buildStatus());
+      const { revokedRemotely } = await auth.deleteAccount(clientId);
+      return okResponse(c, { ...(await buildStatus()), revokedRemotely });
     })
     .get('/auth/chatgpt/models', async (c) => {
       const clientId = c.req.query('clientId') || undefined;

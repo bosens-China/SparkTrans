@@ -45,7 +45,7 @@ export class CatalogService {
     if (!force && this.cached && Date.now() - this.cached.updatedAt < REFRESH_INTERVAL_MS) {
       return this.cached;
     }
-    if (!force && this.pending) return this.pending;
+    if (this.pending) return this.pending;
 
     const task = (async () => {
       try {
@@ -65,13 +65,13 @@ export class CatalogService {
         this.cached = next;
         return next;
       } catch {
-        return this.cached ?? this.bundled;
+        return { ...(this.cached ?? this.bundled), refreshFailed: true };
       } finally {
         this.pending = null;
       }
     })();
 
-    if (!force) this.pending = task;
+    this.pending = task;
     return task;
   }
 }

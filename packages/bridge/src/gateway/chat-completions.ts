@@ -105,10 +105,14 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
       async start(controller) {
         const enqueue = (text: string) => controller.enqueue(encoder.encode(text));
         let pendingText = '';
-        const flush = () => {
+        const flush = (reportActivity = false) => {
           clearTimeout(flushTimer);
           flushTimer = undefined;
-          if (!pendingText || downstream.signal.aborted) return;
+          if (downstream.signal.aborted) return;
+          if (!pendingText) {
+            if (reportActivity) enqueue(': upstream activity\n\n');
+            return;
+          }
           enqueue(createChatCompletionChunkSse({ id: completionId, created, model, deltaContent: pendingText }));
           pendingText = '';
         };
@@ -124,11 +128,13 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
         );
         try {
           const result = await parseResponsesSseStream(upstreamBody, {
+            onActivity: () => {
+              if (!signal.aborted) flushTimer ??= setTimeout(() => flush(true), deltaFlushIntervalMs);
+            },
             onDelta: (delta) => {
               if (downstream.signal.aborted) return;
               pendingText += delta;
               if (pendingText.length >= deltaFlushChars) flush();
-              else flushTimer ??= setTimeout(flush, deltaFlushIntervalMs);
             },
           });
           if (downstream.signal.aborted) return;

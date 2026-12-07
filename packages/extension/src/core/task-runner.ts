@@ -23,6 +23,7 @@ function failure(error: unknown): { retry: boolean; fatal: boolean; message: str
     status === 429 ||
     (status !== undefined && status >= 500) ||
     error instanceof TypeError ||
+    (error instanceof Error && error.cause instanceof TypeError) ||
     (error instanceof Error && /timeout|timed out/i.test(error.name + error.message))
   ) {
     return {

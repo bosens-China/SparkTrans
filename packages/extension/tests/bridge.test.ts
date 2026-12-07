@@ -152,7 +152,7 @@ describe('extension bridge integration', () => {
           JSON.stringify({
             code: 'OK',
             message: 'OK',
-            data: { ...statusPayload, activeClientId: null, accounts: [] },
+            data: { ...statusPayload, activeClientId: null, accounts: [], revokedRemotely: false },
           }),
         );
         return;
@@ -205,5 +205,6 @@ describe('extension bridge integration', () => {
 
     const deleted = await deleteChatGPTAccount(baseUrl, 'oaiapp_1', 'fixture-key');
     expect(deleted.accounts).toEqual([]);
+    expect(deleted.revokedRemotely).toBe(false);
   });
 });

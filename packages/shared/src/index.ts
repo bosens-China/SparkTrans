@@ -81,6 +81,9 @@ export const chatgptStatusDataSchema = z.object({
   hasPendingAuth: z.boolean(),
 });
 
+export const chatgptDeleteDataSchema = chatgptStatusDataSchema.extend({ revokedRemotely: z.boolean() });
+export type ChatGPTDeleteData = z.infer<typeof chatgptDeleteDataSchema>;
+
 export type ChatGPTStatusData = z.infer<typeof chatgptStatusDataSchema>;
 
 export const chatgptStartAuthInputSchema = z.object({
@@ -144,6 +147,7 @@ export const catalogDataSchema = z.object({
   generatedAt: z.string(),
   updatedAt: z.number().nonnegative(),
   source: z.enum(['remote', 'bundled']),
+  refreshFailed: z.boolean().optional(),
 });
 
 export type CatalogData = z.infer<typeof catalogDataSchema>;

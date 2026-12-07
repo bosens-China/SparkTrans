@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
+import { STORAGE } from '@/src/shared/constants';
 import { fetchModels, findModel, parseModelsDevCatalog, providers, syncCatalog } from '@/src/services/providers';
 
 afterEach(() => {
@@ -106,3 +107,33 @@ it('parses valid text models and ignores deprecated or non-text entries', () => 
   expect(parsed.find((p) => p.id === 'openai')?.models).toEqual([{ id: 'ok', name: 'OK', contextLength: 128000 }]);
   expect(parsed.some((p) => p.id === 'ollama')).toBe(true);
 });
+
+it.each(['bundled', 'older', 'refresh failed'])(
+  'preserves the cached catalog when the bridge returns %s and direct refresh fails',
+  async (scenario) => {
+    const current = { providers: [providers[0]!], generatedAt: 'today', updatedAt: 100 };
+    const set = vi.fn();
+    vi.stubGlobal('chrome', {
+      storage: { local: { get: async () => ({ [STORAGE.providerCatalogKey]: current }), set } },
+    });
+    const bridge = {
+      ...current,
+      source: scenario === 'bundled' ? 'bundled' : 'remote',
+      updatedAt: scenario === 'bundled' ? 0 : scenario === 'older' ? 90 : 100,
+      ...(scenario === 'refresh failed' ? { refreshFailed: true } : {}),
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ code: 'OK', message: 'OK', data: bridge }))
+        .mockResolvedValueOnce(new Response(null, { status: 503 })),
+    );
+    const result = await syncCatalog(true, undefined, 'http://127.0.0.1:17455');
+    expect(result.updated).toBe(false);
+    expect(result.error).toContain('503');
+    expect(result.catalog.updatedAt).toBe(100);
+    expect(result.catalog.source).toBe('remote');
+    expect(set).not.toHaveBeenCalled();
+  },
+);
