@@ -1,8 +1,16 @@
 import { Badge } from '@/src/components/ui/badge';
+import { Button } from '@/src/components/ui/button';
 import { Card } from '@/src/components/ui/card';
-import { ClockIcon, LayersIcon, PromptIcon, ShieldIcon } from '@/src/components/ui/icons';
+import { ClockIcon, GlobeIcon, LayersIcon, PromptIcon, ShieldIcon } from '@/src/components/ui/icons';
 import logo from '@/assets/logo.svg';
 import { ListRow, SectionList } from '@/src/components/ui/list';
+
+const SITE_URLS = {
+  home: 'https://bosens-china.github.io/SparkTrans/zh/',
+  privacy: 'https://bosens-china.github.io/SparkTrans/zh/privacy/',
+  github: 'https://github.com/bosens-China/SparkTrans',
+  issues: 'https://github.com/bosens-China/SparkTrans/issues',
+} as const;
 
 export function AboutPage() {
   return (
@@ -14,6 +22,7 @@ export function AboutPage() {
             <h2 className="text-base font-semibold text-[var(--text)]">SparkTrans</h2>
             <Badge>Chrome MV3</Badge>
             <Badge variant="success">纯前端本地运行</Badge>
+            <Badge>MIT 开源</Badge>
           </div>
           <p className="text-xs leading-relaxed text-[var(--text-muted)]">
             SparkTrans 是一款专为静态网页（SSG 文档站）与技术长文打造的纯前端浏览器翻译扩展。支持一键原地翻译与 Markdown
@@ -38,11 +47,42 @@ export function AboutPage() {
           icon={<ShieldIcon className="h-4 w-4" />}
           title="本地存储与隐私"
           description="API Key、模型配置、翻译缓存与 Token 用量全部保存在浏览器本地存储（chrome.storage.local 与 IndexedDB），不收集任何用户数据。"
+          right={
+            <Button asChild size="sm">
+              <a href={SITE_URLS.privacy} target="_blank" rel="noopener noreferrer">
+                隐私政策
+              </a>
+            </Button>
+          }
         />
         <ListRow
           icon={<ClockIcon className="h-4 w-4" />}
           title="后台任务抗刷新"
           description="通过 Chrome Offscreen Worker 在后台独立调度请求，网页刷新或短暂关闭标签页不会中断正在进行的翻译任务。"
+        />
+        <ListRow
+          icon={<GlobeIcon className="h-4 w-4" />}
+          title="项目主页与反馈"
+          description="基于 MIT 许可证开源，欢迎查阅源码、了解隐私说明或提交使用建议。"
+          right={
+            <>
+              <Button asChild size="sm">
+                <a href={SITE_URLS.home} target="_blank" rel="noopener noreferrer">
+                  项目主页
+                </a>
+              </Button>
+              <Button asChild size="sm" variant="secondary">
+                <a href={SITE_URLS.github} target="_blank" rel="noopener noreferrer">
+                  GitHub
+                </a>
+              </Button>
+              <Button asChild size="sm" variant="ghost">
+                <a href={SITE_URLS.issues} target="_blank" rel="noopener noreferrer">
+                  反馈
+                </a>
+              </Button>
+            </>
+          }
         />
       </SectionList>
     </div>
