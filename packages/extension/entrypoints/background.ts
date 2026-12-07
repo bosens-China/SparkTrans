@@ -4,7 +4,7 @@ import { pairedProfile, profileSchema, readSettings } from '@/src/services/confi
 import { fetchModels, syncCatalog } from '@/src/services/providers';
 import { LIMITS, TASK_STREAM_PORT_NAME } from '@/src/shared/constants';
 import { connectionError } from '@/src/shared/errors';
-import { listenForMessage, messageErrorText } from '@/src/shared/messages';
+import { EXPIRED_TASK_RESPONSE, listenForMessage, messageErrorText } from '@/src/shared/messages';
 import type { StateSnapshotEvent, TaskPushEvent } from '@/src/shared/types';
 import { normalizeBaseUrl, pageAvailability } from '@/src/shared/urls';
 
@@ -321,7 +321,7 @@ export default defineBackground(() => {
     if (message.type === 'retry-task' && 'id' in message && typeof message.id === 'string') {
       return (async () => {
         try {
-          if (!(await chrome.offscreen.hasDocument())) throw new Error('任务已中断，请重新翻译。');
+          if (!(await chrome.offscreen.hasDocument())) return EXPIRED_TASK_RESPONSE;
           return await browser.runtime.sendMessage({
             target: 'translation-worker',
             type: 'retry-task',

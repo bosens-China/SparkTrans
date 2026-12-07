@@ -16,6 +16,10 @@ export interface Unit {
   html?: string;
   /** Multi-node text and results encode the ordered text segments as a JSON array. */
   grouped?: boolean;
+  /** Structural ancestry indices (DOM tree or Markdown outline) for top-down splitting. */
+  path?: number[];
+  /** Semantic ancestor tag names aligned with `path` (excluding the unit's own root element; empty string for non-semantic wrappers). */
+  ancestors?: string[];
 }
 
 export interface TranslationProgress {

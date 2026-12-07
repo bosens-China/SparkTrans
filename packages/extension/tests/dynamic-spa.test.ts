@@ -1,4 +1,4 @@
-import { JSDOM } from 'jsdom';
+import { setupHarness, defaultTranslate } from './spa-harness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   notifyPageUrlChanged,
@@ -8,119 +8,11 @@ import {
   stopFollowUp,
   translatePage,
 } from '@/src/dom/in-place';
-import type { Unit } from '@/src/shared/types';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-
-interface MockTaskRecord {
-  id: string;
-  units: Unit[];
-  preference?: string;
-  incremental?: boolean;
-  force?: boolean;
-  emit?: (event: unknown) => void;
-  portMessages: unknown[];
-}
-
-function setupHarness(
-  html: string,
-  url: string,
-  options?: {
-    autoComplete?: (task: MockTaskRecord) => Record<string, string> | 'manual' | 'failed';
-  },
-) {
-  const dom = new JSDOM(html, { url });
-  const { document } = dom.window;
-  const attach = dom.window.Element.prototype.attachShadow;
-  vi.spyOn(dom.window.Element.prototype, 'attachShadow').mockImplementation(function (this: Element) {
-    return attach.call(this, { mode: 'open' });
-  });
-  vi.stubGlobal('NodeFilter', dom.window.NodeFilter);
-  vi.stubGlobal('MutationObserver', dom.window.MutationObserver);
-
-  const tasks: MockTaskRecord[] = [];
-  const taskById = new Map<string, MockTaskRecord>();
-  const controls: Array<{ type: string; id: string }> = [];
-
-  const sendMessage = vi.fn(async (message: Record<string, unknown>) => {
-    if (message.type === 'start-task') {
-      const id = `task-${tasks.length + 1}`;
-      const record: MockTaskRecord = {
-        id,
-        units: message.units as Unit[],
-        preference: message.preference as string | undefined,
-        incremental: Boolean(message.incremental),
-        force: Boolean(message.force),
-        portMessages: [],
-      };
-      tasks.push(record);
-      taskById.set(id, record);
-      return { ok: true, id };
-    }
-    if (message.type === 'cancel-task' || message.type === 'stop-task') {
-      controls.push({ type: String(message.type), id: String(message.id) });
-      return true;
-    }
-    return { ok: true };
-  });
-
-  const connect = vi.fn(() => {
-    const listeners: Array<(msg: unknown) => void> = [];
-    let currentTask: MockTaskRecord | undefined;
-    return {
-      name: 'sparktrans-task-stream',
-      onMessage: { addListener: (fn: (msg: unknown) => void) => listeners.push(fn) },
-      onDisconnect: { addListener: vi.fn() },
-      disconnect: vi.fn(),
-      postMessage: vi.fn((msg: { type?: string; id?: string }) => {
-        if (msg.id) {
-          currentTask = taskById.get(msg.id);
-          currentTask?.portMessages.push(msg);
-        }
-        if (msg.type !== 'subscribe-task' || !currentTask) return;
-        currentTask.emit = (event: unknown) => listeners.forEach((fn) => fn(event));
-        const mode = options?.autoComplete?.(currentTask) ?? defaultTranslate(currentTask);
-        if (mode === 'manual') return;
-        const task = currentTask;
-        queueMicrotask(() => {
-          if (mode === 'failed') {
-            task.emit?.({
-              type: 'TASK_SNAPSHOT',
-              taskId: task.id,
-              snapshot: { status: 'failed', total: 1, completed: 0, results: {}, failed: ['0'], error: '鉴权失败' },
-            });
-            return;
-          }
-          task.emit?.({
-            type: 'TASK_SNAPSHOT',
-            taskId: task.id,
-            snapshot: {
-              status: 'completed',
-              total: 1,
-              completed: 1,
-              unitTotal: task.units.length,
-              unitCompleted: task.units.length,
-              percent: 100,
-              results: mode,
-              failed: [],
-            },
-          });
-        });
-      }),
-    };
-  });
-
-  vi.stubGlobal('browser', { runtime: { sendMessage, connect } });
-  return { dom, document, tasks, controls, sendMessage };
-}
-
-function defaultTranslate(task: MockTaskRecord): Record<string, string> {
-  const prefix = task.preference === '日语' ? '[JA]' : '[ZH]';
-  return Object.fromEntries(task.units.map((u) => [u.id, `${prefix}${u.text}`]));
-}
 
 describe('dynamic SPA translation', () => {
   it('detects both appended DOM nodes and hidden-to-visible FAQ reveals without self-triggering', async () => {
@@ -330,10 +222,10 @@ describe('dynamic SPA translation', () => {
     expect(statusText.data).not.toBe('待发货');
   });
 
-  it('stops on hash/history route change, skips unchanged SPA sidebar on same prompt, retranslates on new prompt, and safely restores', async () => {
+  it('ignores in-page anchors and tracking param cleanup, stops on real route changes, skips unchanged SPA sidebar on same prompt, retranslates on new prompt, and safely restores', async () => {
     const { dom, document, tasks } = setupHarness(
       '<html><body><nav>Sidebar</nav><main><p>Page A</p></main></body></html>',
-      'https://spa.dev/page-a',
+      'https://spa.dev/page-a?utm_source=rss',
     );
     await translatePage(document, false, { preference: '中文', debounceMs: 15, maxWaitMs: 40 });
     await vi.waitFor(() => {
@@ -341,19 +233,45 @@ describe('dynamic SPA translation', () => {
       expect(document.querySelector('main p')?.textContent).toBe('[ZH]Page A');
     });
 
-    // Hash change immediately stops watching and resets state
-    dom.window.location.hash = '#sec1';
+    // Site strips tracking params and user jumps to an in-page TOC anchor -> MUST keep watching and auto-translate!
+    dom.window.history.replaceState({}, '', '/page-a#sec1');
+    notifyPageUrlChanged(document.location.href);
+    expect(pageStateInfo(document)).toEqual({ status: 'translated', watching: true, incrementalRunning: false });
+    const afterAnchor = document.createElement('p');
+    afterAnchor.textContent = 'Comment After Anchor';
+    document.querySelector('main')!.append(afterAnchor);
+    await vi.waitFor(() => expect(afterAnchor.textContent).toBe('[ZH]Comment After Anchor'));
+
+    // Real SPA hash route (#/...) immediately stops watching and resets state
+    dom.window.location.hash = '#/page-hash';
+    notifyPageUrlChanged(document.location.href);
+    expect(pageStateInfo(document)).toEqual({ status: 'original', watching: false, incrementalRunning: false });
+
+    // Business query parameter change (?page=2) also stops watching
+    dom.window.history.pushState({}, '', '/page-a?page=1');
+    await translatePage(document, false, { preference: '中文', debounceMs: 15, maxWaitMs: 40 });
+    expect(pageStateInfo(document).watching).toBe(true);
+    dom.window.history.pushState({}, '', '/page-a?page=2');
+    notifyPageUrlChanged(document.location.href);
+    expect(pageStateInfo(document)).toEqual({ status: 'original', watching: false, incrementalRunning: false });
+
+    // Hash-bang route (#!...) also stops watching
+    dom.window.history.pushState({}, '', '/page-a#!/tab1');
+    await translatePage(document, false, { preference: '中文', debounceMs: 15, maxWaitMs: 40 });
+    expect(pageStateInfo(document).watching).toBe(true);
+    dom.window.location.hash = '#!/tab2';
     notifyPageUrlChanged(document.location.href);
     expect(pageStateInfo(document)).toEqual({ status: 'original', watching: false, incrementalRunning: false });
 
     // History route change to /page-b: main swaps to Page B while <nav> stays translated
     dom.window.history.pushState({}, '', '/page-b');
     document.querySelector('main p')!.textContent = 'Page B';
+    afterAnchor.remove();
 
     // Same prompt -> skips already-translated <nav>, only translates Page B!
     await translatePage(document, false, { preference: '中文', debounceMs: 15, maxWaitMs: 40 });
     await vi.waitFor(() => expect(document.querySelector('main p')?.textContent).toBe('[ZH]Page B'));
-    expect(tasks[1]!.units.map((u) => u.text)).toEqual(['Page B']);
+    expect(tasks.at(-1)!.units.map((u) => u.text)).toEqual(['Page B']);
     expect(document.querySelector('nav')?.textContent).toBe('[ZH]Sidebar');
 
     await translatePage(document);
@@ -361,7 +279,7 @@ describe('dynamic SPA translation', () => {
     await translatePage(document);
     expect(document.querySelector('nav')?.textContent).toBe('[ZH]Sidebar');
     expect(document.querySelector('main p')?.textContent).toBe('[ZH]Page B');
-    expect(tasks).toHaveLength(2);
+    const tasksBeforePageC = tasks.length;
 
     // Switch route to /page-c and change prompt to Japanese -> <nav> restores & retranslates to Japanese!
     dom.window.history.pushState({}, '', '/page-c');
@@ -372,6 +290,7 @@ describe('dynamic SPA translation', () => {
       expect(document.querySelector('nav')?.textContent).toBe('[JA]Sidebar');
       expect(document.querySelector('main p')?.textContent).toBe('[JA]Page C');
     });
+    expect(tasks).toHaveLength(tasksBeforePageC + 1);
 
     // Site modifies <nav> text externally -> clicking restore reverts <main> but preserves site's new <nav> text
     (document.querySelector('nav')!.firstChild as Text).data = 'Updated By Site';
@@ -380,4 +299,23 @@ describe('dynamic SPA translation', () => {
     expect(document.querySelector('nav')?.textContent).toBe('Updated By Site');
     expect(pageStateInfo(document).watching).toBe(false);
   });
+});
+
+it('sends only visible summaries and translates newly revealed contents', async () => {
+  const { document, tasks } = setupHarness(
+    '<details><summary>Question</summary><summary>More</summary><p>Answer</p></details><div style="opacity:0"><p>Faded</p></div>',
+    'https://docs.dev/reveal',
+  );
+  await translatePage(document, false, { preference: '中文', debounceMs: 10, maxWaitMs: 50 });
+  await vi.waitFor(() => expect(document.querySelector('summary')?.textContent).toBe('[ZH]Question'));
+  expect(tasks[0]!.units.map((unit) => unit.text)).toEqual(['Question']);
+  document.querySelector('details')!.open = true;
+  document.querySelector('div')!.style.opacity = '1';
+  await vi.waitFor(() => expect(document.querySelector('div p')?.textContent).toBe('[ZH]Faded'));
+  expect(
+    tasks
+      .slice(1)
+      .flatMap((task) => task.units.map((unit) => unit.text))
+      .sort(),
+  ).toEqual(['Answer', 'Faded', 'More']);
 });

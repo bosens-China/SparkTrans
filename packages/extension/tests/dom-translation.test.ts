@@ -78,7 +78,7 @@ describe('page text', () => {
     const dom = new JSDOM('<body><p>Hello</p><pre><code>const x = 1;</code></pre></body>');
     globalThis.NodeFilter = dom.window.NodeFilter;
     const { units } = collectPageText(dom.window.document, { translateCodeBlocks: false });
-    expect(units).toEqual([{ id: '0', text: 'Hello', kind: 'text', html: '<p id="0">Hello</p>' }]);
+    expect(units).toEqual([{ id: '0', text: 'Hello', kind: 'text', html: '<p id="0">Hello</p>', path: [0] }]);
   });
 
   it('translates highlighted code only when all node markers and originals match', () => {
@@ -180,5 +180,75 @@ describe('page text', () => {
 
     const blankDom = new JSDOM('<body><p>   \n  </p><pre><code>  \n </code></pre></body>');
     expect(collectPageText(blankDom.window.document).units).toEqual([]);
+  });
+
+  it('excludes non-translatable media, embed, template, and math formula containers', () => {
+    const dom = new JSDOM(
+      `<body>
+        <p>Intro</p>
+        <video>No video</video>
+        <audio>No audio</audio>
+        <canvas>No canvas</canvas>
+        <object>No object</object>
+        <embed src="demo.swf">
+        <template><p>Template text</p></template>
+        <svg><text>Chart</text></svg>
+        <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">E = mc^2</annotation></semantics></math></span></span>
+        <mjx-container><math><mi>x</mi></math></mjx-container>
+        <div aria-hidden="TRUE">Hidden upper</div>
+        <p>Outro</p>
+      </body>`,
+    );
+    globalThis.NodeFilter = dom.window.NodeFilter;
+    expect(collectPageText(dom.window.document).units.map((unit) => unit.text)).toEqual(['Intro', 'Outro']);
+  });
+
+  it('wraps one-click batches with outer semantic parent tags while skipping generic div wrappers', () => {
+    const dom = new JSDOM(
+      '<body><nav><p>Home</p></nav><main><div class="wrap"><article><h2>Title</h2><p>Body</p></article></div></main><footer><p>Terms</p></footer></body>',
+    );
+    globalThis.NodeFilter = dom.window.NodeFilter;
+    const { units } = collectPageText(dom.window.document);
+    const fullWire = translationMessages('one_click', '', units)[1]!.content;
+    expect(fullWire).toBe(
+      [
+        '<nav>',
+        '<p id="0">Home</p>',
+        '</nav>',
+        '<main>',
+        '<article>',
+        '<h2 id="1">Title</h2>',
+        '<p id="2">Body</p>',
+        '</article>',
+        '</main>',
+        '<footer>',
+        '<p id="3">Terms</p>',
+        '</footer>',
+      ].join('\n'),
+    );
+    // Even when split into a sub-batch, outer semantic tags remain balanced around the slice.
+    const splitWire = translationMessages('one_click', '', [units[2]!])[1]!.content;
+    expect(splitWire).toBe(['<main>', '<article>', '<p id="2">Body</p>', '</article>', '</main>'].join('\n'));
+  });
+  it('computes paths for flat lists with a linear number of sibling reads per scan', () => {
+    const count = 1000;
+    const { window } = new JSDOM('<ul>' + '<li>Item</li>'.repeat(count) + '</ul>');
+    const { document } = window;
+    globalThis.NodeFilter = window.NodeFilter;
+    const previous = vi.spyOn(window.Element.prototype, 'previousElementSibling', 'get');
+    const next = vi.spyOn(window.Element.prototype, 'nextElementSibling', 'get');
+    const { units } = collectPageText(document);
+    expect(units.map(({ path }) => path)).toEqual(Array.from({ length: count }, (_, index) => [0, index]));
+    expect(previous.mock.calls.length + next.mock.calls.length).toBeLessThan(count * 3);
+    const first = document.querySelector('li')!;
+    first.parentElement!.append(first);
+    expect(collectPageText(document, { roots: [first] }).units[0]!.path).toEqual([0, count - 1]);
+  });
+
+  it('assigns IDs only to nodes with their own collected text', () => {
+    const { window } = new JSDOM('<article><p><strong><em>first</em></strong><i>second</i></p></article>');
+    globalThis.NodeFilter = window.NodeFilter;
+    const wire = translationMessages('one_click', '', collectPageText(window.document).units)[1]!.content;
+    expect(wire).toContain('<p><strong><em id="0">first</em></strong><i id="0/1">second</i></p>');
   });
 });

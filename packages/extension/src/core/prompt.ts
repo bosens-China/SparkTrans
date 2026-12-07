@@ -1,7 +1,7 @@
 import { DEFAULT_TRANSLATION_PROMPT } from '@/src/shared/constants';
 import type { TranslationMode, Unit } from '@/src/shared/types';
 
-import { renderUnitHtml } from './html';
+import { renderBatchHtml } from './html';
 
 export function sanitizeUserPrompt(value: string): string {
   const trimmed = value.trim() || DEFAULT_TRANSLATION_PROMPT;
@@ -32,7 +32,7 @@ export function translationPrompt(mode: TranslationMode, userPrompt: string): st
     '</user>',
     '',
     '## 其他要求',
-    '1. 输入为简化 HTML，每个标签有唯一 id。结合上下文翻译标签直接包含的文字，子标签的文字单独翻译。',
+    '1. 输入为简化 HTML，待翻译标签带唯一 id，外层无 id 的父标签仅提供语义上下文。结合上下文翻译带 id 标签直接包含的文字，子标签的文字单独翻译。',
     '2. 仅输出译文变化条目：已是目标语言、无需翻译（纯专有名词、版本号、网址、不含自然语言的纯代码等）或明确无疑是广告推广的条目直接省略不输出；拿不准一律正常翻译。',
     '3. 代码块（pre）和行内代码（code）只翻译其中的自然语言部分（如注释、字符串文案、提示词、命令中的自然语言指令等），其余代码语法、标识符、缩进与换行由你结合上下文自行保留。',
     '4. value 只填该标签的直接文本译文，保留必要的前后空格。不返回 HTML、子标签文字或只有子标签的容器。',
@@ -45,7 +45,7 @@ export function translationMessages(mode: TranslationMode, userPrompt: string, u
     { role: 'system', content: translationPrompt(mode, userPrompt) },
     {
       role: 'user',
-      content: mode === 'immersive' ? units.map((unit) => unit.text).join('') : units.map(renderUnitHtml).join('\n'),
+      content: mode === 'immersive' ? units.map((unit) => unit.text).join('') : renderBatchHtml(units),
     },
   ];
 }

@@ -1,8 +1,9 @@
 import { translationPrompt } from '@/src/core/prompt';
 import { progressText } from '@/src/core/translation-status';
 import { DEFAULT_TRANSLATION_PROMPT } from '@/src/shared/constants';
-import { sendTaskControl, subscribeTask } from '@/src/shared/messages';
+import { EXPIRED_TASK_RESPONSE, sendTaskControl, subscribeTask } from '@/src/shared/messages';
 import type { PageStatusCode, PageTranslationStatus, TranslationProgress } from '@/src/shared/types';
+import { pageRouteKey } from '@/src/shared/urls';
 import { applyTranslation, collectPageText, restoreTranslation, type CollectOptions } from './collector';
 import {
   applyBatchEntries,
@@ -10,11 +11,13 @@ import {
   makeStatusBar,
   mergeProgressDelta,
   mergeProgressSnapshot,
-  runIncrementalBatch,
+  snapshotTextNodes,
+  showPendingRetry,
   stopSessionWatching,
   teardownSessionCore,
   type PageState,
-} from './in-place-incremental';
+} from './in-place-session';
+import { recoverExpiredTask, rescanUnfinished, runIncrementalBatch, settlePage } from './in-place-incremental';
 import { hasEffectiveMarkedNodesIn, restoreAllMarkedNodesIn } from './node-markers';
 import { createDomWatcher, createRouteGuard } from './observer';
 import { showTransientStatus } from './status-bar';
@@ -34,20 +37,20 @@ function teardownSession(session: PageState, mode: 'route-change' | 'reset'): vo
 
 function isCurrentSession(session: PageState): boolean {
   session.routeGuard.check();
-  if (state === session && session.document.location.href === session.url) return true;
+  if (state === session && pageRouteKey(session.document.location.href) === session.url) return true;
   if (state === session) teardownSession(session, 'route-change');
   return false;
 }
 
 export function pageStatus(document: Document): PageStatusCode {
   state?.routeGuard.check();
-  if (!state || state.url !== document.location.href) return 'original';
+  if (!state || state.url !== pageRouteKey(document.location.href)) return 'original';
   return state.state === 'original' ? 'restored' : state.state;
 }
 
 export function pageStateInfo(document: Document): PageTranslationStatus {
   const status = pageStatus(document);
-  const active = Boolean(state && state.url === document.location.href);
+  const active = Boolean(state && state.url === pageRouteKey(document.location.href));
   return {
     status,
     watching: Boolean(active && state!.watching),
@@ -61,7 +64,7 @@ export function notifyPageUrlChanged(nextUrl?: string): void {
 
 export function stopFollowUp(document: Document): PageTranslationStatus {
   state?.routeGuard.check();
-  if (!state || state.url !== document.location.href) return pageStateInfo(document);
+  if (!state || state.url !== pageRouteKey(document.location.href)) return pageStateInfo(document);
   const current = state;
   stopSessionWatching(current);
   current.statusBar?.dismiss();
@@ -80,17 +83,19 @@ function toastWithSession(session: PageState, message: string): void {
   });
 }
 
+function resumeAndRescan(session: PageState): void {
+  // The fresh collection retries every unfinished visible node with current DOM snapshots.
+  session.failures.clear();
+  rescanUnfinished(session, { isCurrent: isCurrentSession, onStopFollowUp: stopFollowUp });
+}
+
 export async function resumeFollowUp(document: Document): Promise<PageTranslationStatus> {
   state?.routeGuard.check();
-  if (!state || state.url !== document.location.href || state.watching) return pageStateInfo(document);
+  if (!state || state.url !== pageRouteKey(document.location.href) || state.watching) return pageStateInfo(document);
   if (state.state !== 'translated' && state.state !== 'partial') return pageStateInfo(document);
   const current = state;
-  current.watching = true;
-  current.watcher.start();
+  resumeAndRescan(current);
   toastWithSession(current, '已继续补翻');
-  if (document.body) {
-    runIncrementalBatch(current, [document.body], { isCurrent: isCurrentSession, onStopFollowUp: stopFollowUp });
-  }
   return pageStateInfo(document);
 }
 
@@ -99,7 +104,7 @@ export async function translatePage(
   force = false,
   options: TranslatePageOptions = {},
 ): Promise<void> {
-  const url = document.location.href;
+  const url = pageRouteKey(document.location.href);
   state?.routeGuard.check();
   if (state && state.url !== url) teardownSession(state, 'route-change');
 
@@ -140,10 +145,7 @@ export async function translatePage(
       }
     }
     current.restoredNodes = [];
-    current.incomplete ||= skipped;
-    current.state = current.incomplete ? 'partial' : 'translated';
-    current.watching = true;
-    current.watcher.start();
+    resumeAndRescan(current);
     if (skipped) throw new Error('部分内容无法安全回填，已保留原文');
     toastWithSession(current, '已切换为译文');
     return;
@@ -170,7 +172,10 @@ export async function translatePage(
     translateCodeBlocks,
     state: text.units.length ? 'running' : 'waiting',
     watching: true,
-    incomplete: Boolean(text.units.length),
+    incomplete: false,
+    failures: new Map(),
+    rescanAfterFailure: false,
+    watchGeneration: 0,
     incrementalTasks: new Set(),
     incSeq: 0,
     restoredNodes: [],
@@ -215,7 +220,7 @@ export async function translatePage(
     teardownSession(current, 'reset');
     throw error;
   }
-  const bar = makeStatusBar(current, `翻译中… 0/${text.units.length}`);
+  let bar = makeStatusBar(current, `翻译中… 0/${text.units.length}`);
   bar.setProgress(0);
   const handleCancelClick = () => {
     bar.setPrimaryAction('取消', () => {}, true);
@@ -275,23 +280,24 @@ export async function translatePage(
       bar.scheduleDismiss();
       return;
     }
-    current.incomplete = progress.status !== 'completed' || Boolean(skipped.size);
-    current.state = current.incomplete ? 'partial' : 'translated';
+    const label = progressText(progress, Boolean(skipped.size));
+    if (progress.status === 'partial_failed' || progress.status === 'failed') {
+      current.failures.set(id, { nodes: snapshotTextNodes(text.nodes), label, retry: retryInitial });
+      if (progress.status === 'failed') {
+        stopSessionWatching(current);
+        current.rescanAfterFailure = true;
+      }
+    } else current.failures.delete(id);
+    current.incomplete ||= Boolean(skipped.size);
+    if (progress.status === 'completed') settlePage(current, callbacks);
+    else current.state = 'partial';
     bar.hidePrimaryAction();
     bar.setProgress(null);
-    bar.setLabel(progressText(progress, Boolean(skipped.size)));
-    if (progress.status === 'failed') {
-      stopSessionWatching(current);
-      bar.showRetry(() => void retryInitial());
-      bar.showClose();
-    } else if (progress.status === 'partial_failed') {
-      bar.showRetry(() => void retryInitial());
-      bar.showClose();
-      drainPending();
-    } else {
+    if (!current.incrementalTasks.size && !showPendingRetry(current, bar)) {
+      bar.setLabel(label);
       bar.scheduleDismiss();
-      drainPending();
     }
+    drainPending();
   };
 
   const connectStream = () => {
@@ -324,12 +330,19 @@ export async function translatePage(
     });
   };
 
-  const retryInitial = async () => {
+  const retryInitial = async (activeBar: typeof bar) => {
+    bar = activeBar;
+    const generation = current.watchGeneration;
     bar.hideRetry();
     bar.hideClose();
     bar.setLabel('正在重试失败内容…');
     try {
       const response = await browser.runtime.sendMessage({ type: 'retry-task', id });
+      if (!isCurrentSession(current) || generation !== current.watchGeneration) return;
+      if (response?.code === EXPIRED_TASK_RESPONSE.code) {
+        recoverExpiredTask(current, id, bar, callbacks);
+        return;
+      }
       if (!response?.ok) throw new Error(response?.error ?? '无法重试。');
       if (current.state === 'original') {
         const applyOptions = { prompt: current.prompt, beforeMutate: current.watcher.withSelfMutation };
@@ -348,7 +361,7 @@ export async function translatePage(
     } catch (error) {
       bar.setProgress(null);
       bar.setLabel(error instanceof Error ? error.message : '无法重试。');
-      bar.showRetry(() => void retryInitial());
+      bar.showRetry(() => void retryInitial(bar));
       bar.showClose();
     }
   };

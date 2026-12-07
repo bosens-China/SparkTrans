@@ -51,7 +51,7 @@ const AD_CONTAINER_SELECTOR =
 
 export const DOM_TRANSLATION = {
   adContainerSelector: AD_CONTAINER_SELECTOR,
-  excludedSelector: `script,style,noscript,svg,video,iframe,input,textarea,select,[contenteditable]:not([contenteditable="false" i]),[translate="no" i],.notranslate,[hidden],[aria-hidden="true"],${AD_CONTAINER_SELECTOR}`,
+  excludedSelector: `script,style,noscript,template,svg,video,audio,canvas,iframe,object,embed,math,mjx-container,.katex,.katex-display,input,textarea,select,[contenteditable]:not([contenteditable="false" i]),[translate="no" i],.notranslate,[hidden],[aria-hidden="true" i],${AD_CONTAINER_SELECTOR}`,
   blockOwnerSelector:
     'p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,dt,dd,figcaption,div,section,article,header,footer,nav,main',
   visibilityAttributes: ['style', 'class', 'hidden', 'open', 'aria-hidden'],

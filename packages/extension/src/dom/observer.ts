@@ -1,4 +1,5 @@
 import { DOM_TRANSLATION, TIMINGS } from '@/src/shared/constants';
+import { pageRouteKey } from '@/src/shared/urls';
 
 export interface DomWatcher {
   start: () => void;
@@ -162,7 +163,7 @@ export function createDomWatcher(
 }
 
 export function createRouteGuard(document: Document, onRouteChange: (nextUrl: string) => void): RouteGuard {
-  const initialUrl = document.location?.href ?? '';
+  const initialRoute = pageRouteKey(document.location?.href);
   const win = document.defaultView as (Window & { navigation?: NavigationLike }) | null;
   let triggered = false;
 
@@ -176,13 +177,13 @@ export function createRouteGuard(document: Document, onRouteChange: (nextUrl: st
 
   const check = () => {
     const current = document.location?.href ?? '';
-    if (current !== initialUrl) return trigger(current);
+    if (pageRouteKey(current) !== initialRoute) return trigger(current);
     return false;
   };
 
   const notifyUrl = (nextUrl?: string) => {
     const target = nextUrl ?? document.location?.href ?? '';
-    if (target && target !== initialUrl) return trigger(target);
+    if (target && pageRouteKey(target) !== initialRoute) return trigger(target);
     return check();
   };
 
@@ -192,7 +193,7 @@ export function createRouteGuard(document: Document, onRouteChange: (nextUrl: st
 
   const onNavigate = (event: { destination?: { url?: string } }) => {
     const dest = event.destination?.url;
-    if (dest && dest !== initialUrl) {
+    if (dest && pageRouteKey(dest) !== initialRoute) {
       trigger(dest);
       return;
     }

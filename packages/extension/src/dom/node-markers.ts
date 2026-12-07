@@ -1,13 +1,20 @@
 export interface NodeTranslationRecord {
   original: string;
-  translated: string;
+  lastWritten: string;
+  phase: 'preview' | 'final';
   prompt: string;
 }
 
 const translatedNodes = new WeakMap<Text, NodeTranslationRecord>();
 
-export function markTranslatedNode(node: Text, original: string, translated: string, prompt: string): void {
-  translatedNodes.set(node, { original, translated, prompt });
+export function markTranslatedNode(
+  node: Text,
+  original: string,
+  lastWritten: string,
+  prompt: string,
+  phase: NodeTranslationRecord['phase'] = 'final',
+): void {
+  translatedNodes.set(node, { original, lastWritten, prompt, phase });
 }
 
 export function getNodeMarker(node: Text): NodeTranslationRecord | undefined {
@@ -20,14 +27,14 @@ export function clearNodeMarker(node: Text): void {
 
 export function isNodeEffectivelyTranslated(node: Text, prompt: string): boolean {
   const record = translatedNodes.get(node);
-  return Boolean(record && node.data === record.translated && record.prompt === prompt);
+  return Boolean(record?.phase === 'final' && node.data === record.lastWritten && record.prompt === prompt);
 }
 
 export function restoreMarkedNode(node: Text, beforeMutate?: (fn: () => void) => void): boolean {
   const record = translatedNodes.get(node);
   if (!record) return false;
   translatedNodes.delete(node);
-  if (!node.isConnected || node.data !== record.translated) return false;
+  if (!node.isConnected || node.data !== record.lastWritten) return false;
   if (node.data !== record.original) {
     if (beforeMutate) beforeMutate(() => (node.data = record.original));
     else node.data = record.original;
@@ -47,8 +54,8 @@ export function restoreAllMarkedNodesIn(
   while ((current = walker.nextNode())) {
     const node = current as Text;
     const record = translatedNodes.get(node);
-    if (record && restoreMarkedNode(node) && record.prompt === replayPrompt) {
-      restored.push({ node, original: record.original, translated: record.translated });
+    if (record && restoreMarkedNode(node) && record.phase === 'final' && record.prompt === replayPrompt) {
+      restored.push({ node, original: record.original, translated: record.lastWritten });
     }
   }
   return restored;

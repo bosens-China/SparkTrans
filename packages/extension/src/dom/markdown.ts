@@ -43,5 +43,18 @@ export function markdownUnits(markdown: string): Unit[] {
     } else if (!fence && !math && !line.trim()) flush();
   }
   flush();
-  return parts.map((part, index) => ({ id: String(index), ...part }));
+  const section = [0, 0, 0, 0, 0, 0];
+  let blockIndex = 0;
+  return parts.map((part, index) => {
+    if (part.kind === 'text') {
+      const heading = part.text.trimStart().match(/^(#{1,6})\s/);
+      if (heading) {
+        const level = heading[1]!.length - 1;
+        section[level] = section[level]! + 1;
+        for (let i = level + 1; i < section.length; i++) section[i] = 0;
+        blockIndex = 0;
+      }
+    }
+    return { id: String(index), ...part, path: [...section, blockIndex++] };
+  });
 }

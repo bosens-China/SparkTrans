@@ -86,4 +86,41 @@ describe('extractArticle', () => {
     expect(markdown).not.toContain('visual');
     expect(markdown).not.toContain('a\\_1');
   });
+
+  it('drops non-content media, canvas, svg, and embed fallback text', () => {
+    const { document } = new JSDOM(
+      `<body>
+        <p>Main story</p>
+        <video>No video support</video>
+        <audio>No audio support</audio>
+        <canvas>No canvas support</canvas>
+        <svg><text>Decorative SVG</text></svg>
+        <object>No plugin</object>
+      </body>`,
+      { url: 'https://example.com/media' },
+    ).window;
+    const { markdown } = extractArticle(document);
+    expect(markdown).toContain('Main story');
+    expect(markdown).not.toMatch(/No video|No audio|No canvas|Decorative SVG|No plugin/);
+  });
+  it('uses readable text for SVG MathJax without TeX and keeps decorative SVG out', () => {
+    const { document } = new JSDOM(
+      '<main><p>A<mjx-container><svg aria-label="朗读说明"><title>备用标题</title></svg></mjx-container>B</p><mjx-container display="true"><svg><desc>公式描述</desc></svg></mjx-container><mjx-container><svg/></mjx-container><svg><title>装饰图</title></svg></main>',
+    ).window;
+    const { markdown } = extractArticle(document);
+    expect(markdown).toContain('A[公式：朗读说明]B');
+    expect(markdown).toContain('[公式：公式描述]');
+    expect(markdown).toContain('[公式]');
+    expect(markdown).not.toMatch(/装饰图|备用标题|\$/);
+  });
+});
+
+it('preserves blank lines inside code fences on pages containing formulas', () => {
+  const code = 'first\n\n\n\nlast';
+  const { document } = new JSDOM(
+    `<main><pre><code>${code}</code></pre><math display="block"><annotation encoding="application/x-tex">x</annotation></math></main>`,
+  ).window;
+  const { markdown } = extractArticle(document);
+  expect(markdown).toContain(code);
+  expect(markdown).toContain('$$\nx\n$$');
 });

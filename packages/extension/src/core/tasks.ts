@@ -22,6 +22,8 @@ const unitSchema = z.object({
   kind: z.enum(['text', 'code']),
   html: z.string().optional(),
   grouped: z.boolean().optional(),
+  path: z.array(z.number().int().nonnegative()).optional(),
+  ancestors: z.array(z.string()).optional(),
 });
 const metaSchema = z
   .object({
@@ -242,7 +244,11 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
   const preference = input.preference ?? settings.translationPreference;
   inputBudget(profile, input.mode, preference);
   const prompt = translationPrompt(input.mode, preference);
-  const normalized = input.units.map((unit) => ({ ...unit, text: unit.text.replace(/\r\n?/g, '\n') }));
+  const normalized = input.units.map(({ path: _path, ancestors, ...unit }) => ({
+    ...unit,
+    ...(input.mode === 'one_click' && ancestors?.some(Boolean) ? { ancestors: ancestors.filter(Boolean) } : {}),
+    text: unit.text.replace(/\r\n?/g, '\n'),
+  }));
 
   const normalizedUrl = input.mode === 'one_click' ? normalizePageCacheUrl(input.meta?.url) : undefined;
   const pageMeta = input.meta ? { ...input.meta, ...(normalizedUrl ? { url: normalizedUrl } : {}) } : undefined;
@@ -279,7 +285,11 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
   } else {
     await Promise.all(
       normalized.map(async (unit) => {
-        unitKeys[unit.id] = await cacheKey('one_click', { kind: unit.kind, text: unit.text, html: unit.html }, prompt);
+        unitKeys[unit.id] = await cacheKey(
+          'one_click',
+          { kind: unit.kind, text: unit.text, html: unit.html, ancestors: unit.ancestors },
+          prompt,
+        );
       }),
     );
     const pageCache = skipCache ? undefined : await readCache(pageCacheKey, pageMeta);
@@ -298,8 +308,8 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
 
   const id = crypto.randomUUID();
   const remaining = input.units.filter((unit) => !(unit.id in results));
-  if (Object.keys(results).length) await recordUsage(profile.model, 0, 0, false, true).catch(() => {});
   if (!remaining.length) {
+    await recordUsage(profile.model, 0, 0, false, true).catch(() => {});
     rememberTask(id, {
       controller: new AbortController(),
       generation: 0,
@@ -336,6 +346,7 @@ export async function startTask(input: Input, suppliedSettings?: Settings): Prom
     if (task.controller.signal.aborted) return;
     runTask(id, task, requestProfile, remaining);
   }, 0);
+  if (cachedUnitIds.size) void recordUsage(profile.model, 0, 0, false, true).catch(() => {});
   return id;
 }
 

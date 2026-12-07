@@ -1,6 +1,8 @@
 import { TASK_STREAM_PORT_NAME, TIMINGS } from './constants';
 import type { TaskDeltaEvent, TaskPushEvent, TranslationProgress } from './types';
 
+export const EXPIRED_TASK_RESPONSE = { ok: false, code: 'TASK_EXPIRED', error: '任务已过期，请重新翻译。' } as const;
+
 export function messageErrorText(error: unknown, fallback: string): string {
   if (!(error instanceof Error)) return fallback;
   if (

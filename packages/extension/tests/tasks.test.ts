@@ -371,4 +371,27 @@ describe('background tasks', () => {
     expect(getTask(hit)?.fromCache).toBe(true);
     expect(config.translated).toEqual([]);
   });
+  it('reuses moved paragraphs but isolates semantic contexts in active tasks and cache', async () => {
+    const request = (path: number[], ancestors: string[]) =>
+      startTaskSchema.parse({
+        type: 'start-task',
+        mode: 'one_click',
+        units: [{ id: '0', kind: 'text', text: 'Home', html: '<p id="0">Home</p>', path, ancestors }],
+        meta: { url: 'https://docs.dev/article' },
+      });
+    config.delay = 5;
+    const nav = await startTask(request([0, 0], ['nav']));
+    const article = await startTask(request([1, 0], ['article']));
+    expect(article).not.toBe(nav);
+    await vi.waitFor(() =>
+      expect([getTask(nav)?.status, getTask(article)?.status]).toEqual(['completed', 'completed']),
+    );
+    expect(config.translated).toHaveLength(2);
+    const moved = await startTask(request([3, 1, 0], ['', 'nav']));
+    expect(getTask(moved)?.fromCache).toBe(true);
+    const changed = await startTask(request([3, 1, 0], ['nav', 'article']));
+    await vi.waitFor(() => expect(getTask(changed)?.status).toBe('completed'));
+    expect(config.translated).toHaveLength(3);
+    expect(Object.keys((await listCaches())[0]!.results)).toHaveLength(3);
+  });
 });

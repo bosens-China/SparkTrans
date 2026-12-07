@@ -32,9 +32,5 @@ export function simplifiedHtml(root: Element, nodes: Text[]): string {
     target.id = String(index);
     target.append(doc.createTextNode(node.data));
   });
-  let group = 0;
-  for (const element of copies.values()) {
-    if (!element.id) element.id = `g${group++}`;
-  }
   return copies.get(root)!.outerHTML;
 }

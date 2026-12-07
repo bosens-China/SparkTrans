@@ -34,6 +34,9 @@ describe('in-place translation', () => {
         disconnect: vi.fn(),
         postMessage: vi.fn((msg: { type?: string; id?: string }) => {
           if (msg.type !== 'subscribe-task') return;
+          // The follow-up scan starts a separate task for the site's replacement text.
+          // Keep it pending so we can check that replay did not overwrite that text.
+          if (starts > 2) return;
           const snapshot =
             starts === 1
               ? { status: 'partial_failed', total: 2, completed: 1, results: { '0': '你好' }, failed: ['1'] }

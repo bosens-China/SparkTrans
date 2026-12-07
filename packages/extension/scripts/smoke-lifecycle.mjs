@@ -152,6 +152,15 @@ try {
     unfinished.id,
   );
   if (oldTask !== null) throw new Error('in-memory tasks survived browser closure');
+  const checkExpiredRetry = async () => {
+    const response = await newPage.evaluate(
+      (id) => chrome.runtime.sendMessage({ type: 'retry-task', id }),
+      unfinished.id,
+    );
+    if (response.ok !== false || response.code !== 'TASK_EXPIRED')
+      throw new Error('missing task was not reported as expired');
+  };
+  await checkExpiredRetry();
   const cached = await newPage.evaluate((m) => chrome.runtime.sendMessage(m), message);
   const cachedStatus = await newPage.evaluate(
     (id) => chrome.runtime.sendMessage({ type: 'task-status', id }),
@@ -159,6 +168,7 @@ try {
   );
   if (!cachedStatus?.snapshot?.fromCache || calls !== 2)
     throw new Error('completed cache did not survive browser closure');
+  await checkExpiredRetry();
   const restarted = await newPage.evaluate((m) => chrome.runtime.sendMessage(m), pendingInput);
   if (!restarted.ok || restarted.id === unfinished.id) throw new Error('unfinished task was incorrectly restored');
   console.log(

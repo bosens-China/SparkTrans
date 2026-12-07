@@ -1,5 +1,14 @@
-import { cancelTask, getTaskEvent, onTaskEvent, retryTask, startTask, startTaskSchema } from '@/src/core/tasks';
+import {
+  cancelTask,
+  getTask,
+  getTaskEvent,
+  onTaskEvent,
+  retryTask,
+  startTask,
+  startTaskSchema,
+} from '@/src/core/tasks';
 import { settingsSchema } from '@/src/services/config';
+import { EXPIRED_TASK_RESPONSE } from '@/src/shared/messages';
 
 export default defineUnlistedScript(() => {
   onTaskEvent((event) => {
@@ -12,6 +21,7 @@ export default defineUnlistedScript(() => {
       if (type === 'start-task')
         return { ok: true, id: await startTask(startTaskSchema.parse(input), settingsSchema.parse(settings)) };
       if (type === 'retry-task' && typeof id === 'string') {
+        if (!getTask(id)) return EXPIRED_TASK_RESPONSE;
         await retryTask(id, settingsSchema.parse(settings));
         return { ok: true };
       }

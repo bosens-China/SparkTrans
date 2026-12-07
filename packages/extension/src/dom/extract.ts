@@ -8,10 +8,7 @@ export interface ExtractedArticle {
   fallback: boolean;
 }
 
-interface MathPlaceholder {
-  tex: string;
-  display: boolean;
-}
+type MathPlaceholder = { tex: string; display: boolean } | { description: string; display: boolean };
 
 function extractMathNode(element: Element): MathPlaceholder | null {
   if (element.matches('script[type^="math/tex" i]')) {
@@ -24,11 +21,22 @@ function extractMathNode(element: Element): MathPlaceholder | null {
   if (!element.matches('.katex-display, .katex, mjx-container, math')) return null;
   const texNode = element.querySelector('annotation[encoding*="tex" i], script[type^="math/tex" i]');
   const tex = texNode?.textContent?.trim();
-  if (!tex) return null;
   const display =
     element.matches('.katex-display, mjx-container[display="true" i], math[display="block" i]') ||
     Boolean(element.querySelector('math[display="block" i], script[type*="mode=display" i]'));
-  return { tex, display };
+  if (tex) return { tex, display };
+  const svg = element.matches('mjx-container') && element.querySelector('svg');
+  if (!svg) return null;
+  const description =
+    [
+      element.getAttribute('aria-label'),
+      svg.getAttribute('aria-label'),
+      svg.querySelector('title')?.textContent,
+      svg.querySelector('desc')?.textContent,
+    ]
+      .map((value) => value?.trim())
+      .find(Boolean) ?? '';
+  return { description, display };
 }
 
 function visibleBody(document: Document): { root: HTMLElement; mathPlaceholders: Map<string, MathPlaceholder> } {
@@ -36,7 +44,9 @@ function visibleBody(document: Document): { root: HTMLElement; mathPlaceholders:
   const mathPlaceholders = new Map<string, MathPlaceholder>();
   const styleOf = (element: Element) => document.defaultView?.getComputedStyle(element);
   const hidesSubtree = (element: Element, style: CSSStyleDeclaration | undefined) =>
-    element.matches('[hidden],[aria-hidden="true" i],script,style,noscript,template,textarea,input,select') ||
+    element.matches(
+      '[hidden],[aria-hidden="true" i],script,style,noscript,template,textarea,input,select,svg,video,audio,canvas,iframe,object,embed',
+    ) ||
     style?.display === 'none' ||
     style?.contentVisibility === 'hidden' ||
     style?.opacity === '0';
@@ -98,11 +108,20 @@ function visibleBody(document: Document): { root: HTMLElement; mathPlaceholders:
 
 function restoreMath(markdown: string, mathPlaceholders: Map<string, MathPlaceholder>): string {
   let result = markdown;
-  for (const [token, { tex, display }] of mathPlaceholders) {
-    const replacement = display ? `\n\n$$\n${tex}\n$$\n\n` : `$${tex}$`;
-    result = result.replaceAll(token, () => replacement);
+  for (const [token, math] of mathPlaceholders) {
+    let replacement: string;
+    if ('tex' in math) {
+      replacement = math.display ? `\n\n$$\n${math.tex}\n$$\n\n` : `$${math.tex}$`;
+    } else {
+      const description = math.description.replace(/\s+/g, ' ').replace(/[\\`*_{}[\]()<>!$|]/g, '\\$&');
+      const label = description ? `[公式：${description}]` : '[公式]';
+      replacement = math.display ? `\n\n${label}\n\n` : label;
+    }
+    result = math.display
+      ? result.replace(new RegExp('\\n*' + token + '\\n*', 'g'), () => replacement)
+      : result.replaceAll(token, () => replacement);
   }
-  return result.replace(/\n{3,}/g, '\n\n').trim();
+  return result.trim();
 }
 
 export function extractArticle(document: Document): ExtractedArticle {

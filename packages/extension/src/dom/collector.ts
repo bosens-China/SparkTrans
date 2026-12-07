@@ -18,10 +18,11 @@ export interface CollectOptions {
   prompt?: string;
   roots?: Element[];
   idPrefix?: string;
-  skipNodes?: WeakSet<Text>;
+  skipNodes?: Pick<WeakSet<Text>, 'has'>;
   beforeMutate?: (fn: () => void) => void;
 }
 export interface ApplyOptions {
+  phase?: 'preview' | 'final';
   prompt?: string;
   beforeMutate?: (fn: () => void) => void;
 }
@@ -58,6 +59,58 @@ function splitCodePartsByLine(codeBlock: Element, parts: TextSnapshot[]): TextSn
   return groups;
 }
 
+const SEMANTIC_ANCESTOR_TAGS = new Set([
+  'header',
+  'nav',
+  'main',
+  'article',
+  'section',
+  'aside',
+  'footer',
+  'blockquote',
+  'ul',
+  'ol',
+  'dl',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'figure',
+  'details',
+  'dialog',
+  'form',
+  'fieldset',
+]);
+
+function domAncestry(
+  element: Element,
+  root: Element,
+  siblingIndices: Map<Element, number>,
+): { path: number[]; ancestors: string[] } {
+  const path: number[] = [];
+  const ancestors: string[] = [];
+  let current: Element | null = element;
+  while (current && current !== root) {
+    const parent: Element | null = current.parentElement;
+    if (!parent) break;
+    if (!siblingIndices.has(current)) {
+      let index = 0;
+      for (let child = parent.firstElementChild; child; child = child.nextElementSibling) {
+        siblingIndices.set(child, index++);
+      }
+    }
+    path.push(siblingIndices.get(current)!);
+    if (current !== element) {
+      const tag = current.localName.toLowerCase();
+      ancestors.push(SEMANTIC_ANCESTOR_TAGS.has(tag) ? tag : '');
+    }
+    current = parent;
+  }
+  path.reverse();
+  ancestors.reverse();
+  return { path, ancestors };
+}
+
 function normalizeRoots(document: Document, rawRoots?: Element[]): Element[] {
   if (!document.body) return [];
   if (!rawRoots?.length) return [document.body];
@@ -76,8 +129,8 @@ function shouldCollectTextNode(node: Text, options: CollectOptions): boolean {
   if (options.prompt === undefined) return true;
   const marker = getNodeMarker(node);
   if (!marker) return true;
-  if (node.data === marker.translated) {
-    if (marker.prompt === options.prompt) return false;
+  if (node.data === marker.lastWritten) {
+    if (marker.phase === 'final' && marker.prompt === options.prompt) return false;
     restoreMarkedNode(node, options.beforeMutate);
     return true;
   }
@@ -94,6 +147,7 @@ export function collectPageText(document: Document, options: CollectOptions = {}
   const roots = normalizeRoots(document, options.roots);
   if (!roots.length) return { units, nodes };
 
+  const siblingIndices = new Map<Element, number>();
   const processedCode = new Set<Element>();
   const seenTextNodes = new Set<Text>();
   let block: Element | null = null;
@@ -111,7 +165,17 @@ export function collectPageText(document: Document, options: CollectOptions = {}
       root,
       parts.map((part) => part.node),
     );
-    units.push({ id, text, kind, html, ...(grouped ? { grouped } : {}) });
+    const { path, ancestors } = domAncestry(root, document.body, siblingIndices);
+    const hasSemanticAncestors = ancestors.some(Boolean);
+    units.push({
+      id,
+      text,
+      kind,
+      html,
+      ...(grouped ? { grouped } : {}),
+      ...(path.length ? { path } : {}),
+      ...(hasSemanticAncestors ? { ancestors } : {}),
+    });
     nodes.set(id, grouped ? { node: parts[0]!.node, original: text, parts } : parts[0]!);
   };
   const flush = () => {
@@ -121,9 +185,14 @@ export function collectPageText(document: Document, options: CollectOptions = {}
   };
   const visible = (parent: Element) => {
     let element: Element | null = parent;
+    let child: Element | null = null;
     while (element) {
       const style = document.defaultView?.getComputedStyle(element);
-      if (style?.display === 'none' || style?.visibility === 'hidden') return false;
+      if (style?.display === 'none' || style?.opacity === '0' || style?.contentVisibility === 'hidden') return false;
+      if (element === parent && (style?.visibility === 'hidden' || style?.visibility === 'collapse')) return false;
+      if (element.matches('details:not([open])') && (!child || child !== element.querySelector(':scope > summary')))
+        return false;
+      child = element;
       element = element.parentElement;
     }
     return true;
@@ -217,7 +286,8 @@ export function applyTranslation(
       const next = segments[index]!;
       part.translated = next;
       writeData(part.node, next);
-      if (options?.prompt !== undefined) markTranslatedNode(part.node, part.original, next, options.prompt);
+      if (options?.prompt !== undefined)
+        markTranslatedNode(part.node, part.original, next, options.prompt, options.phase);
     });
     snapshot.translated = translated;
     return true;
@@ -225,7 +295,8 @@ export function applyTranslation(
   if (!canWrite(snapshot)) return false;
   writeData(snapshot.node, translated);
   snapshot.translated = translated;
-  if (options?.prompt !== undefined) markTranslatedNode(snapshot.node, snapshot.original, translated, options.prompt);
+  if (options?.prompt !== undefined)
+    markTranslatedNode(snapshot.node, snapshot.original, translated, options.prompt, options.phase);
   return true;
 }
 
