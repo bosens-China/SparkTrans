@@ -1,6 +1,7 @@
 node_modules
 .output
 .wxt
+.astro
 dist
 pnpm-lock.yaml
 **/provider-catalog.json

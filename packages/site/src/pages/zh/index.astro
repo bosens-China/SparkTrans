@@ -1,0 +1,11 @@
+---
+import OverviewContent from '../../components/OverviewContent.astro';
+import { OVERVIEW_COPY } from '../../data/overview';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+const copy = OVERVIEW_COPY.zh;
+---
+
+<BaseLayout locale="zh" page="overview" title={copy.metaTitle} description={copy.metaDescription}>
+  <OverviewContent locale="zh" />
+</BaseLayout>

@@ -1,0 +1,11 @@
+---
+import PrivacyContent from '../components/PrivacyContent.astro';
+import { PRIVACY_COPY } from '../data/privacy';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+const copy = PRIVACY_COPY.en;
+---
+
+<BaseLayout locale="en" page="privacy" title={copy.metaTitle} description={copy.metaDescription}>
+  <PrivacyContent locale="en" />
+</BaseLayout>

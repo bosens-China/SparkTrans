@@ -10,6 +10,7 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/.output/**',
       '**/.wxt/**',
+      '**/.astro/**',
       '**/dist/**',
       '**/provider-catalog.json',
       'pnpm-lock.yaml',

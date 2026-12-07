@@ -1,0 +1,182 @@
+---
+import { PRIVACY_COPY } from '../data/privacy';
+import { SITE_LINKS, type Locale } from '../lib/urls';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const copy = PRIVACY_COPY[locale];
+const separator = locale === 'zh' ? '：' : ': ';
+---
+
+<article class="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm sm:p-8 dark:border-zinc-800 dark:bg-zinc-900/70">
+  <div class="flex flex-wrap gap-2">
+    {
+      copy.badges.map((badge) => (
+        <span
+          class:list={[
+            'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold',
+            badge.accent
+              ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300'
+              : 'border border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300',
+          ]}
+        >
+          {badge.text}
+        </span>
+      ))
+    }
+  </div>
+
+  <h1 class="mt-4 text-2xl leading-tight font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-white">
+    {copy.heading}
+  </h1>
+  <p class="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{copy.updatedMeta}</p>
+
+  <div
+    class="mt-5 rounded-xl border border-zinc-200 bg-zinc-100/80 px-4 py-3.5 text-sm leading-relaxed text-zinc-600 dark:border-zinc-800 dark:bg-zinc-800/60 dark:text-zinc-300"
+  >
+    <strong class="font-semibold text-zinc-950 dark:text-white">{copy.summaryTitle}</strong>{' '}
+    {copy.summaryText}
+  </div>
+
+  <section class="mt-7 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+    <h2 class="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">{copy.notCollectedTitle}</h2>
+    <p class="mt-2.5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">{copy.notCollectedLead}</p>
+  </section>
+
+  <section class="mt-7 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+    <h2 class="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">{copy.localStorageTitle}</h2>
+    <p class="mt-2.5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">{copy.localStorageIntro}</p>
+    <ul class="mt-3 list-disc space-y-2.5 pl-5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">
+      {
+        copy.localStorageItems.map((item) => (
+          <li>
+            <strong class="font-semibold text-zinc-900 dark:text-zinc-100">{item.label}</strong>
+            {item.code && (
+              <>
+                {' '}
+                <code class="rounded-md border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                  {item.code}
+                </code>
+              </>
+            )}
+            <span>{separator}{item.text}</span>
+          </li>
+        ))
+      }
+    </ul>
+    <p class="mt-3 text-sm leading-7 text-zinc-600 dark:text-zinc-400">{copy.localStorageOutro}</p>
+  </section>
+
+  <section class="mt-7 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+    <h2 class="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">{copy.networkTitle}</h2>
+    <p class="mt-2.5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">{copy.networkIntro}</p>
+    <ul class="mt-3 list-disc space-y-2.5 pl-5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">
+      {
+        copy.networkItems.map((item) => (
+          <li>
+            <strong class="font-semibold text-zinc-900 dark:text-zinc-100">{item.label}</strong>
+            {item.code && (
+              <>
+                {' '}
+                <code class="rounded-md border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                  {item.code}
+                </code>
+              </>
+            )}
+            <span>{separator}{item.text}</span>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+
+  <section class="mt-7 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+    <h2 class="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">{copy.permissionsTitle}</h2>
+    <ul class="mt-3 list-disc space-y-2.5 pl-5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">
+      {
+        copy.permissionsItems.map((item) => (
+          <li>
+            <strong class="font-semibold text-zinc-900 dark:text-zinc-100">{item.label}</strong>
+            {item.code && (
+              <>
+                {' '}
+                <code class="rounded-md border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                  {item.code}
+                </code>
+              </>
+            )}
+            <span>{separator}{item.text}</span>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+
+  <section class="mt-7 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+    <h2 class="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">{copy.limitedUseTitle}</h2>
+    <p class="mt-2.5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">
+      {copy.limitedUseBeforeLink}
+      <a
+        href={SITE_LINKS.limitedUsePolicy}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="font-medium text-amber-600 hover:underline dark:text-amber-400"
+      >
+        {copy.limitedUseLinkText}
+      </a>
+      {copy.limitedUseAfterLink}
+    </p>
+  </section>
+
+  <section class="mt-7 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+    <h2 class="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">{copy.openSourceTitle}</h2>
+    <p class="mt-2.5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">
+      {copy.openSourceBeforeLink}
+      <a
+        href={SITE_LINKS.github}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="font-medium text-amber-600 hover:underline dark:text-amber-400"
+      >
+        {copy.openSourceLinkText}
+      </a>
+      {copy.openSourceAfterLink}
+    </p>
+    <p class="mt-2.5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">{copy.changesText}</p>
+  </section>
+
+  <section class="mt-7 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+    <h2 class="text-lg font-semibold tracking-tight text-zinc-950 dark:text-white">{copy.contactTitle}</h2>
+    <p class="mt-2.5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">{copy.contactIntro}</p>
+    <ul class="mt-3 list-disc space-y-2.5 pl-5 text-sm leading-7 text-zinc-600 dark:text-zinc-400">
+      <li class="flex flex-wrap items-center gap-2">
+        <strong class="font-semibold text-zinc-900 dark:text-zinc-100">{copy.emailLabel}:</strong>
+        <a href={`mailto:${SITE_LINKS.email}`} class="font-medium text-amber-600 hover:underline dark:text-amber-400">
+          {SITE_LINKS.email}
+        </a>
+        <button
+          type="button"
+          data-copy-text={SITE_LINKS.email}
+          data-copy-message={copy.copiedToast}
+          class="cursor-pointer rounded-lg border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+        >
+          {copy.copyEmailButton}
+        </button>
+      </li>
+      <li>
+        <strong class="font-semibold text-zinc-900 dark:text-zinc-100">{copy.issuesLabel}:</strong>{' '}
+        <a
+          href={SITE_LINKS.issues}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="font-medium text-amber-600 hover:underline dark:text-amber-400"
+        >
+          {SITE_LINKS.issues}
+        </a>
+      </li>
+    </ul>
+  </section>
+</article>

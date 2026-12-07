@@ -1,0 +1,184 @@
+---
+import '../styles/global.css';
+import { SITE_LINKS, routeFor, withBase, type Locale } from '../lib/urls';
+
+interface Props {
+  locale: Locale;
+  page: 'overview' | 'privacy';
+  title: string;
+  description: string;
+}
+
+const { locale, page, title, description } = Astro.props;
+const isZh = locale === 'zh';
+const overviewHref = routeFor(locale, 'overview');
+const privacyHref = routeFor(locale, 'privacy');
+const enHref = routeFor('en', page);
+const zhHref = routeFor('zh', page);
+const logoHref = withBase('/logo.svg');
+---
+
+<!doctype html>
+<html lang={isZh ? 'zh-CN' : 'en'}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={logoHref} />
+  </head>
+  <body
+    class="min-h-screen bg-zinc-50 text-zinc-900 antialiased selection:bg-amber-500/20 dark:bg-zinc-950 dark:text-zinc-100"
+  >
+    <header
+      class="sticky top-0 z-20 border-b border-zinc-200/80 bg-zinc-50/85 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/85"
+    >
+      <div class="mx-auto flex max-w-4xl items-center justify-between gap-4 px-5 py-3.5">
+        <a
+          href={overviewHref}
+          class="inline-flex items-center gap-2.5 text-base font-bold tracking-tight text-zinc-900 transition-opacity hover:opacity-80 dark:text-zinc-100"
+        >
+          <img src={logoHref} alt="SparkTrans logo" class="size-7 rounded-lg" />
+          <span>SparkTrans</span>
+        </a>
+
+        <nav class="flex flex-wrap items-center gap-3.5 text-sm font-medium" aria-label="Main navigation">
+          <a
+            href={overviewHref}
+            aria-current={page === 'overview' ? 'page' : undefined}
+            class:list={[
+              'transition-colors',
+              page === 'overview'
+                ? 'text-zinc-950 dark:text-white'
+                : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
+            ]}
+          >
+            {isZh ? '简介' : 'Overview'}
+          </a>
+          <a
+            href={privacyHref}
+            aria-current={page === 'privacy' ? 'page' : undefined}
+            class:list={[
+              'transition-colors',
+              page === 'privacy'
+                ? 'text-zinc-950 dark:text-white'
+                : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
+            ]}
+          >
+            {isZh ? '隐私政策' : 'Privacy Policy'}
+          </a>
+          <a
+            href={SITE_LINKS.github}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+          >
+            GitHub
+          </a>
+
+          <div
+            class="inline-flex items-center rounded-full border border-zinc-200 bg-zinc-100 p-0.5 text-xs font-semibold dark:border-zinc-800 dark:bg-zinc-900"
+            role="group"
+            aria-label="Language switcher"
+          >
+            <a
+              href={enHref}
+              aria-current={!isZh ? 'page' : undefined}
+              class:list={[
+                'rounded-full px-2.5 py-1 transition-colors',
+                !isZh
+                  ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
+              ]}
+            >
+              EN
+            </a>
+            <a
+              href={zhHref}
+              aria-current={isZh ? 'page' : undefined}
+              class:list={[
+                'rounded-full px-2.5 py-1 transition-colors',
+                isZh
+                  ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-white'
+                  : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
+              ]}
+            >
+              中文
+            </a>
+          </div>
+        </nav>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-4xl px-5 pt-9 pb-16">
+      <slot />
+    </main>
+
+    <footer class="mx-auto max-w-4xl border-t border-zinc-200 px-5 py-6 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <span>© 2026 SparkTrans Contributors · MIT License</span>
+        <div class="flex flex-wrap items-center gap-4">
+          <a
+            href={page === 'overview' ? privacyHref : overviewHref}
+            class="text-amber-600 hover:underline dark:text-amber-400"
+          >
+            {page === 'overview' ? (isZh ? '隐私政策' : 'Privacy Policy') : isZh ? '返回首页' : 'Overview'}
+          </a>
+          <a
+            href={SITE_LINKS.issues}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-amber-600 hover:underline dark:text-amber-400"
+          >
+            {isZh ? '反馈与问题' : 'Feedback & Issues'}
+          </a>
+          <a href={`mailto:${SITE_LINKS.email}`} class="text-amber-600 hover:underline dark:text-amber-400">
+            {SITE_LINKS.email}
+          </a>
+        </div>
+      </div>
+    </footer>
+
+    <div
+      id="site-toast"
+      role="status"
+      aria-live="polite"
+      class="pointer-events-none fixed right-5 bottom-5 z-40 translate-y-2 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-50 opacity-0 shadow-lg transition-all duration-200 dark:bg-zinc-100 dark:text-zinc-950"
+    >
+    </div>
+
+    <script is:inline>
+      (() => {
+        const toast = document.getElementById('site-toast');
+        let timer = null;
+        function showToast(text) {
+          if (!toast) return;
+          toast.textContent = text;
+          toast.classList.remove('opacity-0', 'translate-y-2');
+          toast.classList.add('opacity-100', 'translate-y-0');
+          if (timer) window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            toast.classList.add('opacity-0', 'translate-y-2');
+            toast.classList.remove('opacity-100', 'translate-y-0');
+          }, 1800);
+        }
+
+        document.addEventListener('click', async (event) => {
+          const target = event.target;
+          if (!(target instanceof HTMLElement)) return;
+          const button = target.closest('[data-copy-text]');
+          if (!(button instanceof HTMLElement)) return;
+          const text = button.dataset.copyText;
+          const message = button.dataset.copyMessage || 'Copied';
+          if (!text) return;
+          try {
+            await navigator.clipboard.writeText(text);
+            showToast(message);
+          } catch {
+            showToast(text);
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>
