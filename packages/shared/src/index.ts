@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export { readSseData } from './sse';
+
 export const BRIDGE_DEFAULTS = {
   host: '127.0.0.1',
   port: 17455,

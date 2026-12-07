@@ -1,8 +1,15 @@
-import { SIWC_ERROR_CODES } from '@sparktrans/shared';
-import { mapSiwcUpstreamError, type ResponsesUsage } from './responses-adapter';
+import { readSseData, SIWC_ERROR_CODES } from '@sparktrans/shared';
+import {
+  mapSiwcUpstreamError,
+  type ResponsesToolCall,
+  type ResponsesToolCallDelta,
+  type ResponsesUsage,
+} from './responses-adapter';
 
 export interface ResponsesSseResult {
   text: string;
+  reasoning: string;
+  toolCalls: ResponsesToolCall[];
   usage?: ResponsesUsage;
 }
 
@@ -23,6 +30,8 @@ export class ResponsesStreamError extends Error {
 export interface ResponsesSseHandlers {
   onActivity?: () => void;
   onDelta?: (delta: string) => void;
+  onReasoningDelta?: (delta: string) => void;
+  onToolCallDelta?: (delta: ResponsesToolCallDelta) => void;
 }
 
 /**
@@ -33,23 +42,66 @@ export async function parseResponsesSseStream(
   body: ReadableStream<Uint8Array>,
   handlers: ResponsesSseHandlers = {},
 ): Promise<ResponsesSseResult> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
   let text = '';
+  let reasoning = '';
   let completed = false;
   let usage: ResponsesUsage | undefined;
+  interface TrackedCall {
+    index: number;
+    itemId?: string;
+    id: string;
+    name: string;
+    arguments: string;
+  }
+  const trackedCalls: TrackedCall[] = [];
+  const callByKey = new Map<string, TrackedCall>();
 
-  const processFrame = (frame: string) => {
-    const lines = frame.split(/\r?\n/);
-    const dataLines: string[] = [];
-    for (const line of lines) {
-      if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trimStart());
-      }
+  const findCall = (outputIndex: unknown, itemId: unknown): TrackedCall | undefined => {
+    if (typeof outputIndex === 'number') {
+      const byIdx = callByKey.get(`idx:${outputIndex}`);
+      if (byIdx) return byIdx;
     }
-    if (dataLines.length === 0) return;
-    const payloadRaw = dataLines.join('\n').trim();
+    if (typeof itemId === 'string' && itemId) {
+      return callByKey.get(`item:${itemId}`);
+    }
+    return undefined;
+  };
+
+  const registerCall = (
+    outputIndex: unknown,
+    itemId: unknown,
+    callId: string,
+    name: string,
+    initialArgs: string,
+  ): TrackedCall => {
+    const existing = findCall(outputIndex, itemId);
+    if (existing) {
+      if (callId) existing.id = callId;
+      if (name) existing.name = name;
+      return existing;
+    }
+    const index = trackedCalls.length;
+    const entry: TrackedCall = {
+      index,
+      itemId: typeof itemId === 'string' ? itemId : undefined,
+      id: callId || `call_${index}`,
+      name,
+      arguments: initialArgs,
+    };
+    trackedCalls.push(entry);
+    if (typeof outputIndex === 'number') callByKey.set(`idx:${outputIndex}`, entry);
+    if (typeof itemId === 'string' && itemId) callByKey.set(`item:${itemId}`, entry);
+    handlers.onToolCallDelta?.({
+      index,
+      id: entry.id,
+      name: entry.name,
+      argumentsDelta: initialArgs,
+    });
+    return entry;
+  };
+
+  const processData = (data: string) => {
+    const payloadRaw = data.trim();
     if (!payloadRaw || payloadRaw === '[DONE]') return;
 
     let event: Record<string, unknown>;
@@ -67,6 +119,77 @@ export async function parseResponsesSseStream(
       if (delta) {
         text += delta;
         handlers.onDelta?.(delta);
+      }
+      return;
+    }
+
+    if (type === 'response.reasoning_summary_text.delta' || type === 'response.reasoning_text.delta') {
+      const delta = typeof event.delta === 'string' ? event.delta : '';
+      if (delta) {
+        reasoning += delta;
+        handlers.onReasoningDelta?.(delta);
+      }
+      return;
+    }
+
+    if (type === 'response.output_item.added') {
+      const item =
+        typeof event.item === 'object' && event.item !== null ? (event.item as Record<string, unknown>) : undefined;
+      if (item?.type === 'function_call') {
+        const callId =
+          (typeof item.call_id === 'string' && item.call_id) || (typeof item.id === 'string' && item.id) || '';
+        const name = typeof item.name === 'string' ? item.name : '';
+        const initialArgs = typeof item.arguments === 'string' ? item.arguments : '';
+        registerCall(event.output_index, item.id, callId, name, initialArgs);
+      }
+      return;
+    }
+
+    if (type === 'response.function_call_arguments.delta') {
+      const delta = typeof event.delta === 'string' ? event.delta : '';
+      if (!delta) return;
+      const entry =
+        findCall(event.output_index, event.item_id) ?? registerCall(event.output_index, event.item_id, '', '', '');
+      entry.arguments += delta;
+      handlers.onToolCallDelta?.({ index: entry.index, argumentsDelta: delta });
+      return;
+    }
+
+    if (type === 'response.function_call_arguments.done') {
+      const finalArgs = typeof event.arguments === 'string' ? event.arguments : '';
+      const entry = findCall(event.output_index, event.item_id);
+      if (entry) {
+        if (finalArgs && !entry.arguments) {
+          entry.arguments = finalArgs;
+          handlers.onToolCallDelta?.({ index: entry.index, argumentsDelta: finalArgs });
+        } else if (finalArgs) {
+          entry.arguments = finalArgs;
+        }
+      }
+      return;
+    }
+
+    if (type === 'response.output_item.done') {
+      const item =
+        typeof event.item === 'object' && event.item !== null ? (event.item as Record<string, unknown>) : undefined;
+      if (item?.type === 'function_call') {
+        const callId =
+          (typeof item.call_id === 'string' && item.call_id) || (typeof item.id === 'string' && item.id) || '';
+        const name = typeof item.name === 'string' ? item.name : '';
+        const finalArgs = typeof item.arguments === 'string' ? item.arguments : '';
+        const existing = findCall(event.output_index, item.id);
+        if (!existing) {
+          registerCall(event.output_index, item.id, callId, name, finalArgs);
+        } else {
+          if (callId) existing.id = callId;
+          if (name) existing.name = name;
+          if (finalArgs && !existing.arguments) {
+            existing.arguments = finalArgs;
+            handlers.onToolCallDelta?.({ index: existing.index, argumentsDelta: finalArgs });
+          } else if (finalArgs) {
+            existing.arguments = finalArgs;
+          }
+        }
       }
       return;
     }
@@ -137,48 +260,15 @@ export async function parseResponsesSseStream(
     }
   };
 
-  let reachedEnd = false;
-  try {
-    while (!completed) {
-      const { done, value } = await reader.read();
-      if (done) {
-        reachedEnd = true;
-        break;
-      }
-      if (value.byteLength) handlers.onActivity?.();
-      buffer += decoder.decode(value, { stream: true });
-      let separatorIndex = findSseFrameSeparator(buffer);
-      while (!completed && separatorIndex !== -1) {
-        const { index, length } = separatorIndex;
-        const frame = buffer.slice(0, index);
-        buffer = buffer.slice(index + length);
-        processFrame(frame);
-        separatorIndex = findSseFrameSeparator(buffer);
-      }
-    }
-
-    if (reachedEnd) {
-      buffer += decoder.decode();
-      if (buffer.trim()) processFrame(buffer);
-    }
-
-    if (!completed) {
-      throw new ResponsesStreamError('incomplete_stream', '模型流式响应意外中断（未收到 response.completed）。', 502);
-    }
-
-    return { text, usage };
-  } finally {
-    if (!reachedEnd) void reader.cancel().catch(() => {});
-    reader.releaseLock();
+  await readSseData(body, processData, () => completed, handlers.onActivity);
+  if (!completed) {
+    throw new ResponsesStreamError('incomplete_stream', '模型流式响应意外中断（未收到 response.completed）。', 502);
   }
-}
 
-function findSseFrameSeparator(buffer: string): { index: number; length: number } | -1 {
-  const lf = buffer.indexOf('\n\n');
-  const crlf = buffer.indexOf('\r\n\r\n');
-  if (lf === -1 && crlf === -1) return -1;
-  if (lf !== -1 && (crlf === -1 || lf < crlf)) {
-    return { index: lf, length: 2 };
-  }
-  return { index: crlf, length: 4 };
+  return {
+    text,
+    reasoning,
+    toolCalls: trackedCalls.map(({ id, name, arguments: args }) => ({ id, name, arguments: args })),
+    usage,
+  };
 }

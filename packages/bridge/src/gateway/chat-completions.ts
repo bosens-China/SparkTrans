@@ -93,6 +93,8 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
           created,
           model,
           content: result.text,
+          reasoning: result.reasoning,
+          toolCalls: result.toolCalls,
           usage: result.usage,
         }),
       );
@@ -105,16 +107,25 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
       async start(controller) {
         const enqueue = (text: string) => controller.enqueue(encoder.encode(text));
         let pendingText = '';
+        let pendingReasoning = '';
         const flush = (reportActivity = false) => {
           clearTimeout(flushTimer);
           flushTimer = undefined;
           if (downstream.signal.aborted) return;
-          if (!pendingText) {
+          if (!pendingText && !pendingReasoning) {
             if (reportActivity) enqueue(': upstream activity\n\n');
             return;
           }
-          enqueue(createChatCompletionChunkSse({ id: completionId, created, model, deltaContent: pendingText }));
-          pendingText = '';
+          if (pendingReasoning) {
+            enqueue(
+              createChatCompletionChunkSse({ id: completionId, created, model, deltaReasoning: pendingReasoning }),
+            );
+            pendingReasoning = '';
+          }
+          if (pendingText) {
+            enqueue(createChatCompletionChunkSse({ id: completionId, created, model, deltaContent: pendingText }));
+            pendingText = '';
+          }
         };
         enqueue(
           createChatCompletionChunkSse({
@@ -133,8 +144,20 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
             },
             onDelta: (delta) => {
               if (downstream.signal.aborted) return;
+              if (pendingReasoning) flush();
               pendingText += delta;
               if (pendingText.length >= deltaFlushChars) flush();
+            },
+            onReasoningDelta: (delta) => {
+              if (downstream.signal.aborted) return;
+              if (pendingText) flush();
+              pendingReasoning += delta;
+              if (pendingReasoning.length >= deltaFlushChars) flush();
+            },
+            onToolCallDelta: (toolCallDelta) => {
+              if (downstream.signal.aborted) return;
+              flush();
+              enqueue(createChatCompletionChunkSse({ id: completionId, created, model, toolCallDelta }));
             },
           });
           if (downstream.signal.aborted) return;
@@ -144,7 +167,7 @@ export function createChatCompletionsRoute(auth: SiwcAuthService, fetchImpl: typ
               id: completionId,
               created,
               model,
-              finishReason: 'stop',
+              finishReason: result.toolCalls.length > 0 ? 'tool_calls' : 'stop',
               usage: result.usage,
             }),
           );

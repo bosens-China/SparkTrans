@@ -9,9 +9,41 @@ const chatMessageContentPartSchema = z
   })
   .passthrough();
 
+const chatToolCallSchema = z.object({
+  id: z.string().min(1),
+  type: z.literal('function'),
+  function: z.object({
+    name: z.string().min(1),
+    arguments: z.string(),
+  }),
+});
+
+const chatToolSchema = z.object({
+  type: z.literal('function'),
+  function: z.object({
+    name: z.string().min(1),
+    description: z.string().optional(),
+    parameters: z.record(z.string(), z.unknown()).optional(),
+    strict: z.boolean().optional(),
+  }),
+});
+
+const chatToolChoiceSchema = z.union([
+  z.enum(['none', 'auto', 'required']),
+  z.object({
+    type: z.literal('function'),
+    function: z.object({ name: z.string().min(1) }),
+  }),
+]);
+
 const chatMessageSchema = z.object({
   role: z.enum(['system', 'developer', 'user', 'assistant', 'tool']),
-  content: z.union([z.string(), z.array(chatMessageContentPartSchema), z.null()]),
+  content: z
+    .union([z.string(), z.array(chatMessageContentPartSchema), z.null()])
+    .optional()
+    .default(null),
+  tool_calls: z.array(chatToolCallSchema).optional(),
+  tool_call_id: z.string().optional(),
 });
 
 export const chatCompletionsRequestSchema = z
@@ -19,17 +51,47 @@ export const chatCompletionsRequestSchema = z
     model: z.string().min(1),
     messages: z.array(chatMessageSchema).min(1),
     stream: z.boolean().optional().default(false),
+    tools: z.array(chatToolSchema).optional(),
+    tool_choice: chatToolChoiceSchema.optional(),
   })
   .passthrough();
 
 export type ChatCompletionsRequest = z.infer<typeof chatCompletionsRequestSchema>;
 
+export type SiwcResponsesInputItem =
+  | { role: 'user' | 'assistant'; content: string }
+  | { type: 'function_call'; call_id: string; name: string; arguments: string }
+  | { type: 'function_call_output'; call_id: string; output: string };
+
+export interface SiwcResponsesFunctionTool {
+  type: 'function';
+  name: string;
+  description?: string;
+  parameters?: Record<string, unknown>;
+  strict?: boolean;
+}
+
 export interface SiwcResponsesRequestBody {
   model: string;
   instructions?: string;
-  input: Array<{ role: 'user' | 'assistant'; content: string }>;
+  input: SiwcResponsesInputItem[];
+  tools?: SiwcResponsesFunctionTool[];
+  tool_choice?: 'none' | 'auto' | 'required' | { type: 'function'; name: string };
   store: false;
   stream: true;
+}
+
+export interface ResponsesToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export interface ResponsesToolCallDelta {
+  index: number;
+  id?: string;
+  name?: string;
+  argumentsDelta?: string;
 }
 
 export interface ResponsesUsage {
@@ -54,14 +116,33 @@ function extractTextContent(content: string | Array<z.infer<typeof chatMessageCo
  */
 export function chatRequestToResponsesBody(request: ChatCompletionsRequest): SiwcResponsesRequestBody {
   const instructionParts: string[] = [];
-  const input: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  const input: SiwcResponsesInputItem[] = [];
 
   for (const message of request.messages) {
-    const text = extractTextContent(message.content);
+    const text = extractTextContent(message.content ?? null);
     if (message.role === 'system' || message.role === 'developer') {
       if (text) instructionParts.push(text);
-    } else if (message.role === 'user' || message.role === 'assistant') {
-      input.push({ role: message.role, content: text });
+    } else if (message.role === 'user') {
+      input.push({ role: 'user', content: text });
+    } else if (message.role === 'assistant') {
+      const toolCalls = message.tool_calls ?? [];
+      if (text || toolCalls.length === 0) {
+        input.push({ role: 'assistant', content: text });
+      }
+      for (const toolCall of toolCalls) {
+        input.push({
+          type: 'function_call',
+          call_id: toolCall.id,
+          name: toolCall.function.name,
+          arguments: toolCall.function.arguments,
+        });
+      }
+    } else if (message.role === 'tool' && message.tool_call_id) {
+      input.push({
+        type: 'function_call_output',
+        call_id: message.tool_call_id,
+        output: text,
+      });
     }
   }
 
@@ -77,6 +158,21 @@ export function chatRequestToResponsesBody(request: ChatCompletionsRequest): Siw
   };
   if (instructionParts.length > 0) {
     body.instructions = instructionParts.join('\n\n');
+  }
+  if (request.tools?.length) {
+    body.tools = request.tools.map((tool) => ({
+      type: 'function',
+      name: tool.function.name,
+      ...(tool.function.description !== undefined ? { description: tool.function.description } : {}),
+      ...(tool.function.parameters !== undefined ? { parameters: tool.function.parameters } : {}),
+      ...(tool.function.strict !== undefined ? { strict: tool.function.strict } : {}),
+    }));
+  }
+  if (request.tool_choice !== undefined) {
+    body.tool_choice =
+      typeof request.tool_choice === 'string'
+        ? request.tool_choice
+        : { type: 'function', name: request.tool_choice.function.name };
   }
   return body;
 }
@@ -170,10 +266,29 @@ export function createChatCompletionChunkSse(options: {
   created: number;
   model: string;
   deltaContent?: string;
+  deltaReasoning?: string;
+  toolCallDelta?: ResponsesToolCallDelta;
   role?: 'assistant';
-  finishReason?: 'stop' | null;
+  finishReason?: 'stop' | 'tool_calls' | null;
   usage?: ResponsesUsage;
 }): string {
+  const delta: Record<string, unknown> = {
+    ...(options.role ? { role: options.role } : {}),
+    ...(options.deltaReasoning !== undefined ? { reasoning_content: options.deltaReasoning } : {}),
+    ...(options.deltaContent !== undefined ? { content: options.deltaContent } : {}),
+  };
+  if (options.toolCallDelta) {
+    const fn: Record<string, unknown> = {};
+    if (options.toolCallDelta.name !== undefined) fn.name = options.toolCallDelta.name;
+    if (options.toolCallDelta.argumentsDelta !== undefined) fn.arguments = options.toolCallDelta.argumentsDelta;
+    delta.tool_calls = [
+      {
+        index: options.toolCallDelta.index,
+        ...(options.toolCallDelta.id ? { id: options.toolCallDelta.id, type: 'function' } : {}),
+        ...(Object.keys(fn).length > 0 ? { function: fn } : {}),
+      },
+    ];
+  }
   const payload: Record<string, unknown> = {
     id: options.id,
     object: 'chat.completion.chunk',
@@ -182,10 +297,7 @@ export function createChatCompletionChunkSse(options: {
     choices: [
       {
         index: 0,
-        delta: {
-          ...(options.role ? { role: options.role } : {}),
-          ...(options.deltaContent !== undefined ? { content: options.deltaContent } : {}),
-        },
+        delta,
         finish_reason: options.finishReason ?? null,
       },
     ],
@@ -205,8 +317,11 @@ export function createChatCompletionJson(options: {
   created?: number;
   model: string;
   content: string;
+  reasoning?: string;
+  toolCalls?: ResponsesToolCall[];
   usage?: ResponsesUsage;
 }): Record<string, unknown> {
+  const hasTools = Boolean(options.toolCalls?.length);
   return {
     id: options.id ?? `chatcmpl-${randomUUID()}`,
     object: 'chat.completion',
@@ -217,9 +332,19 @@ export function createChatCompletionJson(options: {
         index: 0,
         message: {
           role: 'assistant',
-          content: options.content,
+          content: hasTools && !options.content ? null : options.content,
+          ...(options.reasoning ? { reasoning_content: options.reasoning } : {}),
+          ...(hasTools
+            ? {
+                tool_calls: options.toolCalls!.map((tc) => ({
+                  id: tc.id,
+                  type: 'function',
+                  function: { name: tc.name, arguments: tc.arguments },
+                })),
+              }
+            : {}),
         },
-        finish_reason: 'stop',
+        finish_reason: hasTools ? 'tool_calls' : 'stop',
       },
     ],
     ...(options.usage
