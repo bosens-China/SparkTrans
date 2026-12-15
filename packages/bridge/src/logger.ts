@@ -64,7 +64,13 @@ export function createLogger(options: LoggerOptions = {}): Logger {
   const destination = (stream: NodeJS.WriteStream) =>
     useJson
       ? stream
-      : pretty({ destination: stream, messageKey: 'message', timestampKey: 'timestamp', singleLine: true });
+      : pretty({
+          destination: stream,
+          colorize: !process.env.NO_COLOR && Boolean(stream.isTTY),
+          messageKey: 'message',
+          timestampKey: 'timestamp',
+          singleLine: true,
+        });
   const stdout = pino(config, destination(process.stdout));
   const stderr = pino(config, destination(process.stderr));
   const log = (level: LogLevel, message: string, context?: Record<string, unknown>) => {
