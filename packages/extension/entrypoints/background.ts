@@ -23,9 +23,11 @@ const chrome = (
 
 const MENU_ONE_CLICK = 'one-click-translate';
 const MENU_IMMERSIVE = 'immersive-translate';
+const MENU_SEPARATOR = 'menu-separator';
 const MENU_EXTRACT_MD = 'extract-markdown';
 const MENU_AI_CHAT = 'ai-chat';
 const DOCUMENT_URL_PATTERNS = ['http://*/*', 'https://*/*'];
+const MENU_CONTEXTS: ['page', 'selection'] = ['page', 'selection'];
 
 let creatingOffscreen: Promise<void> | undefined;
 async function ensureTaskWorker(): Promise<void> {
@@ -44,34 +46,15 @@ async function ensureTaskWorker(): Promise<void> {
 
 async function createContextMenus(): Promise<void> {
   await browser.contextMenus.removeAll().catch(() => {});
-  browser.contextMenus.create({
-    id: MENU_ONE_CLICK,
-    title: '一键翻译',
-    contexts: ['page', 'selection'],
-    enabled: false,
-    documentUrlPatterns: DOCUMENT_URL_PATTERNS,
-  });
-  browser.contextMenus.create({
-    id: MENU_IMMERSIVE,
-    title: '沉浸阅读',
-    contexts: ['page', 'selection'],
-    enabled: false,
-    documentUrlPatterns: DOCUMENT_URL_PATTERNS,
-  });
-  browser.contextMenus.create({
-    id: MENU_EXTRACT_MD,
-    title: '提取 Markdown',
-    contexts: ['page', 'selection'],
-    enabled: false,
-    documentUrlPatterns: DOCUMENT_URL_PATTERNS,
-  });
-  browser.contextMenus.create({
-    id: MENU_AI_CHAT,
-    title: 'AI 聊天',
-    contexts: ['page', 'selection'],
-    enabled: false,
-    documentUrlPatterns: DOCUMENT_URL_PATTERNS,
-  });
+  const base = { contexts: MENU_CONTEXTS, documentUrlPatterns: DOCUMENT_URL_PATTERNS };
+  const items: Parameters<typeof browser.contextMenus.create>[0][] = [
+    { id: MENU_ONE_CLICK, title: '一键翻译', enabled: false, ...base },
+    { id: MENU_IMMERSIVE, title: '沉浸阅读', enabled: false, ...base },
+    { id: MENU_SEPARATOR, type: 'separator', ...base },
+    { id: MENU_EXTRACT_MD, title: '提取 Markdown', enabled: false, ...base },
+    { id: MENU_AI_CHAT, title: 'AI 聊天', enabled: false, ...base },
+  ];
+  for (const item of items) browser.contextMenus.create(item);
 }
 
 let menuRevision = 0;
