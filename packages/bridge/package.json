@@ -2,7 +2,30 @@
   "name": "sparktrans-bridge",
   "version": "0.1.0",
   "type": "module",
+  "license": "MIT",
   "description": "Optional local Hono bridge for SparkTrans supporting Sign in with ChatGPT and live model catalog.",
+  "keywords": [
+    "sparktrans",
+    "chatgpt",
+    "oauth",
+    "openai",
+    "hono",
+    "bridge",
+    "cli"
+  ],
+  "homepage": "https://github.com/bosens-China/SparkTrans/tree/main/packages/bridge",
+  "bugs": {
+    "url": "https://github.com/bosens-China/SparkTrans/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bosens-China/SparkTrans.git",
+    "directory": "packages/bridge"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "bin": {
     "sparktrans-bridge": "./dist/cli.js"
   },

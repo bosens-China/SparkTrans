@@ -1,6 +1,6 @@
 # sparktrans-bridge
 
-Optional local Hono companion service for [SparkTrans](https://github.com/sparktrans) that runs on `127.0.0.1` and enables:
+Optional local Hono companion service for [SparkTrans](https://github.com/bosens-China/SparkTrans) that runs on `127.0.0.1` and enables:
 
 - **Sign in with ChatGPT** (OpenAI open-source plan usage OAuth with PKCE, JWKS verification, local `0600` credential storage, and rotating refresh tokens)
 - **OpenAI Chat Completions compatible gateway** (`/v1/chat/completions`, `/v1/models`) backed by OpenAI Responses API (`store: false`, `stream: true`)

@@ -1,0 +1,67 @@
+name: Publish sparktrans-bridge
+
+on:
+  push:
+    tags:
+      - 'bridge-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-bridge
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          cache: pnpm
+
+      - name: Install bridge dependencies
+        run: pnpm install --frozen-lockfile --filter sparktrans-bridge...
+
+      - name: Verify bridge version matches tag
+        if: startsWith(github.ref, 'refs/tags/bridge-v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#bridge-v}"
+          PKG_VERSION="$(node -p "require('./packages/bridge/package.json').version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag version ($TAG_VERSION) does not match packages/bridge/package.json ($PKG_VERSION)" >&2
+            exit 1
+          fi
+
+      - name: Typecheck bridge
+        run: pnpm --filter sparktrans-bridge compile
+
+      - name: Test bridge
+        run: pnpm --filter sparktrans-bridge test
+
+      - name: Build bridge
+        run: pnpm --filter sparktrans-bridge build
+
+      - name: Check npm toolchain and tarball
+        working-directory: packages/bridge
+        run: |
+          node --version
+          npm --version
+          npm pack --dry-run
+
+      - name: Publish sparktrans-bridge via OIDC
+        working-directory: packages/bridge
+        run: npm publish
