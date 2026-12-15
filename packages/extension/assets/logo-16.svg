@@ -1,16 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3a3a42"/>
-      <stop offset="1" stop-color="#111113"/>
+    <linearGradient id="bg" x1="10" y1="6" x2="118" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38bdf8" />
+      <stop offset="0.52" stop-color="#3b82f6" />
+      <stop offset="1" stop-color="#6366f1" />
     </linearGradient>
-    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#fcd34d"/>
-      <stop offset="1" stop-color="#f59e0b"/>
+    <linearGradient id="spark" x1="74" y1="10" x2="116" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fef08a" />
+      <stop offset="0.5" stop-color="#fbbf24" />
+      <stop offset="1" stop-color="#f97316" />
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
-  <rect x="5.25" y="5.25" width="117.5" height="117.5" rx="26.75" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="5"/>
-  <path fill="#ffffff" d="M56 26 Q60.5 62.5 96 70 Q60.5 77.5 56 114 Q51.5 77.5 16 70 Q51.5 62.5 56 26 Z"/>
-  <path fill="url(#amber)" d="M94 13 Q97 29 112 34 Q97 39 94 55 Q91 39 76 34 Q91 29 94 13 Z"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" />
+  <rect
+    x="5.5"
+    y="5.5"
+    width="117"
+    height="117"
+    rx="26.5"
+    fill="none"
+    stroke="#ffffff"
+    stroke-opacity="0.45"
+    stroke-width="4"
+  />
+  <!-- Simplified bold silhouette for 16px toolbar legibility -->
+  <rect x="20" y="36" width="54" height="58" rx="14" fill="#ffffff" fill-opacity="0.4" transform="rotate(-7 47 65)" />
+  <rect x="42" y="46" width="60" height="60" rx="16" fill="#ffffff" />
+  <rect x="55" y="64" width="32" height="9" rx="4.5" fill="#3b82f6" />
+  <rect x="55" y="81" width="22" height="9" rx="4.5" fill="#93c5fd" />
+  <path
+    fill="url(#spark)"
+    d="M93 10 Q97.5 29 116 33 Q97.5 37 93 56 Q88.5 37 70 33 Q88.5 29 93 10 Z"
+  />
 </svg>

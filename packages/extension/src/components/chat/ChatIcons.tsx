@@ -21,7 +21,10 @@ import {
 export function BrandLogo({ size = 20, className }: { size?: number; className?: string }) {
   const uid = useId();
   const bgId = `spark-logo-bg-${uid}`;
-  const amberId = `spark-logo-amber-${uid}`;
+  const glowId = `spark-logo-glow-${uid}`;
+  const backId = `spark-logo-back-${uid}`;
+  const frontId = `spark-logo-front-${uid}`;
+  const sparkId = `spark-logo-spark-${uid}`;
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -33,16 +36,31 @@ export function BrandLogo({ size = 20, className }: { size?: number; className?:
       style={{ display: 'block', width: size, height: size, flexShrink: 0 }}
     >
       <defs>
-        <linearGradient id={bgId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#3a3a42" />
-          <stop offset="1" stopColor="#111113" />
+        <linearGradient id={bgId} x1="10" y1="6" x2="118" y2="122" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#38bdf8" />
+          <stop offset="0.52" stopColor="#3b82f6" />
+          <stop offset="1" stopColor="#6366f1" />
         </linearGradient>
-        <linearGradient id={amberId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#fcd34d" />
-          <stop offset="1" stopColor="#f59e0b" />
+        <radialGradient id={glowId} cx="0.22" cy="0.18" r="0.72">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.34" />
+          <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={backId} x1="20" y1="30" x2="78" y2="96" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.46" />
+          <stop offset="1" stopColor="#dbeafe" stopOpacity="0.26" />
+        </linearGradient>
+        <linearGradient id={frontId} x1="40" y1="42" x2="104" y2="106" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#ffffff" />
+          <stop offset="1" stopColor="#f0f7ff" />
+        </linearGradient>
+        <linearGradient id={sparkId} x1="76" y1="12" x2="114" y2="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#fef08a" />
+          <stop offset="0.48" stopColor="#fbbf24" />
+          <stop offset="1" stopColor="#f97316" />
         </linearGradient>
       </defs>
       <rect x="4" y="4" width="120" height="120" rx="28" fill={`url(#${bgId})`} />
+      <rect x="4" y="4" width="120" height="120" rx="28" fill={`url(#${glowId})`} />
       <rect
         x="5.25"
         y="5.25"
@@ -51,11 +69,38 @@ export function BrandLogo({ size = 20, className }: { size?: number; className?:
         rx="26.75"
         fill="none"
         stroke="#ffffff"
-        strokeOpacity="0.32"
+        strokeOpacity="0.35"
         strokeWidth="2.5"
       />
-      <path fill="#ffffff" d="M56 26 Q60.5 62.5 96 70 Q60.5 77.5 56 114 Q51.5 77.5 16 70 Q51.5 62.5 56 26 Z" />
-      <path fill={`url(#${amberId})`} d="M94 18 Q96 31 108 34 Q96 37 94 50 Q92 37 80 34 Q92 31 94 18 Z" />
+      <g transform="rotate(-7 49 62)">
+        <rect
+          x="22"
+          y="34"
+          width="54"
+          height="58"
+          rx="14"
+          fill={`url(#${backId})`}
+          stroke="#ffffff"
+          strokeOpacity="0.52"
+          strokeWidth="2"
+        />
+        <rect x="33" y="49" width="26" height="5.5" rx="2.75" fill="#ffffff" fillOpacity="0.62" />
+        <rect x="33" y="61" width="19" height="5.5" rx="2.75" fill="#ffffff" fillOpacity="0.45" />
+      </g>
+      <rect x="44" y="46" width="58" height="58" rx="16" fill={`url(#${frontId})`} />
+      <rect x="57" y="62" width="18" height="6.5" rx="3.25" fill="#3b82f6" />
+      <rect x="57" y="75" width="32" height="6" rx="3" fill="#93c5fd" />
+      <rect x="57" y="87" width="24" height="6" rx="3" fill="#bfdbfe" />
+      <path
+        fill={`url(#${sparkId})`}
+        d="M93 13 Q96.5 29.5 113 33 Q96.5 36.5 93 53 Q89.5 36.5 73 33 Q89.5 29.5 93 13 Z"
+      />
+      <path
+        fill="#fffbeb"
+        fillOpacity="0.7"
+        d="M93 21 Q94.8 30.8 103.5 33 Q94.8 35.2 93 45 Q91.2 35.2 82.5 33 Q91.2 30.8 93 21 Z"
+      />
+      <circle cx="71" cy="24" r="4" fill="#fef08a" />
     </svg>
   );
 }
