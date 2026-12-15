@@ -27,7 +27,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "bin": {
-    "sparktrans-bridge": "./dist/cli.js"
+    "sparktrans-bridge": "dist/cli.js"
   },
   "main": "./dist/index.js",
   "exports": {
