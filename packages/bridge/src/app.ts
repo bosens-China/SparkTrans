@@ -19,7 +19,7 @@ import { buildOpenApiDocument, renderSwaggerHtml } from './openapi';
 import { PairingCodeManager, type PairingCodeChangeHandler } from './pairing/session';
 import { CredentialStore, toAccountSummary } from './store/credentials';
 
-export const BRIDGE_VERSION = '0.1.0';
+export const BRIDGE_VERSION = '0.1.1';
 
 export function isAllowedOrigin(origin: string, port: number): boolean {
   if (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://')) {
