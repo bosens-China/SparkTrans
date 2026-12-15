@@ -90,7 +90,7 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
         <ListRow
           icon={<SunMoonIcon className="h-4 w-4" />}
           title="默认阅读主题"
-          description="设置沉浸阅读层的默认配色模式，阅读时也可在顶栏随时切换。"
+          description="设置沉浸阅读层的默认配色模式，深色模式固定为黑夜配色。"
           right={
             <Select
               ariaLabel="默认阅读主题"
@@ -106,6 +106,60 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
               }}
               options={READER_OPTIONS.themes.map(([val, label]) => ({ value: val, label }))}
             />
+          }
+        />
+
+        <ListRow
+          icon={
+            <span
+              className="inline-block h-4 w-4 rounded-full border border-black/15 dark:border-white/20"
+              style={{
+                backgroundColor:
+                  READER_OPTIONS.lightThemes.find(([val]) => val === reader.lightTheme)?.[2] ?? '#f6f4ef',
+              }}
+              aria-hidden="true"
+            />
+          }
+          title="浅色纸张配色"
+          description={
+            reader.theme === 'dark'
+              ? '深色模式固定为黑夜配色；切换为「跟随系统」或「浅色」时生效。'
+              : '针对技术长文与新闻排版调校的浅色纸张，阅读时也可在顶栏随时切换。'
+          }
+          right={
+            <div className="flex flex-wrap items-center justify-end gap-1.5" role="group" aria-label="浅色纸张配色">
+              {READER_OPTIONS.lightThemes.map(([val, label, bg, ink]) => {
+                const active = reader.lightTheme === val;
+                const disabled = saving || reader.theme === 'dark';
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={active}
+                    onClick={() => {
+                      void onUpdateReader({ lightTheme: val }).then((ok) => {
+                        if (ok) onNotify(`已保存浅色纸张配色（${label}）。`, 'success');
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
+                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] enabled:hover:bg-[var(--surface-hover)]'
+                    } ${disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-black/20"
+                      style={{ backgroundColor: bg }}
+                      aria-hidden="true"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full opacity-75" style={{ backgroundColor: ink }} />
+                    </span>
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
           }
         />
 

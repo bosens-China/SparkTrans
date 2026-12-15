@@ -1,0 +1,97 @@
+/* Light-only editorial palettes tailored for technical articles and news. Dark mode stays fixed. */
+.overlay[data-theme='light'][data-light-theme='snow'] {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.9);
+  --surface-muted: #f3f4f6;
+  --surface-hover: #e5e7eb;
+  --code-bg: #f6f8fa;
+  --code-header-bg: #eef1f4;
+  --code-scroll: rgba(36, 41, 47, 0.18);
+  --border: #e5e7eb;
+  --text: #24292f;
+  --text-muted: #57606a;
+  --heading: #111827;
+  --link: #0969da;
+  --accent: #1f2328;
+  --accent-fg: #ffffff;
+}
+.overlay[data-theme='light'][data-light-theme='sage'] {
+  --bg: #edf3ec;
+  --surface: #f5f9f4;
+  --surface-glass: rgba(237, 243, 236, 0.9);
+  --surface-muted: #dfe9de;
+  --surface-hover: #d3e0d1;
+  --code-bg: #e4ede3;
+  --code-header-bg: #dae6d8;
+  --code-scroll: rgba(37, 51, 43, 0.18);
+  --border: #cddbcb;
+  --text: #25332b;
+  --text-muted: #566a5e;
+  --heading: #16221b;
+  --link: #146c5e;
+  --accent: #1f3328;
+  --accent-fg: #f4f9f3;
+}
+.overlay[data-theme='light'][data-light-theme='latte'] {
+  --bg: #f3e9d7;
+  --surface: #faf3e6;
+  --surface-glass: rgba(243, 233, 215, 0.9);
+  --surface-muted: #e8dcc5;
+  --surface-hover: #ded0b5;
+  --code-bg: #ece0cb;
+  --code-header-bg: #e3d5bc;
+  --code-scroll: rgba(59, 47, 36, 0.18);
+  --border: #dacab0;
+  --text: #3b2f24;
+  --text-muted: #766554;
+  --heading: #261d15;
+  --link: #9a4d12;
+  --accent: #33261b;
+  --accent-fg: #fbf6ec;
+}
+.theme-swatches {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.theme-swatch-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  transition: all 0.15s;
+}
+.theme-swatch-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.theme-swatch-btn.active {
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.theme-swatch-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.5);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.theme-swatch-ink {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  opacity: 0.72;
+}

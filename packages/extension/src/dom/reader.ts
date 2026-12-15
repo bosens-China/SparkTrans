@@ -1,7 +1,3 @@
-import githubMarkdownDarkCss from 'github-markdown-css/github-markdown-dark.css?raw';
-import githubMarkdownLightCss from 'github-markdown-css/github-markdown-light.css?raw';
-import hljsDarkCss from 'highlight.js/styles/github-dark.min.css?raw';
-import hljsLightCss from 'highlight.js/styles/github.min.css?raw';
 import { progressText } from '@/src/core/translation-status';
 import type { ReaderSettings } from '@/src/services/config';
 import { READER_OPTIONS, TIMINGS } from '@/src/shared/constants';
@@ -11,10 +7,13 @@ import { markdownUnits } from './markdown';
 import { createReaderLightbox, readerLightboxCss } from './reader-lightbox';
 import { renderReaderArticle } from './reader-markdown';
 import readerContentCss from './reader-content.css?raw';
+import { createReaderThemeController, type ReaderThemeController } from './reader-theme';
+import readerThemesCss from './reader-themes.css?raw';
 import {
   createReaderShell,
   defaultReaderSettings,
   FONT_NAMES,
+  LIGHT_THEME_NAMES,
   type ReaderView,
   THEME_NAMES,
   WIDTH_NAMES,
@@ -58,12 +57,10 @@ export async function openReader(
   const shadow = host.attachShadow({ mode: 'closed' });
   const themeStyle = document.createElement('style');
   const shellStyle = document.createElement('style');
-  shellStyle.textContent = `${readerShellCss}\n${readerContentCss}\n${readerLightboxCss}`;
+  shellStyle.textContent = `${readerShellCss}\n${readerContentCss}\n${readerThemesCss}\n${readerLightboxCss}`;
 
   let currentView: ReaderView = 'translation';
-  let currentTheme: ReaderSettings['theme'] = readerSettings.theme ?? 'auto';
-  const mediaQuery = document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
-  let appliedResolvedTheme: 'light' | 'dark' | undefined;
+  const themeRef: { current?: ReaderThemeController } = {};
 
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   const showToast = (text: string, tone: 'success' | 'error' | 'info' = 'info') => {
@@ -83,8 +80,12 @@ export async function openReader(
     hostname: document.location?.hostname ?? '',
     readerSettings,
     onThemeSelect: (mode) => {
-      applyTheme(mode);
+      themeRef.current?.applyTheme(mode);
       showToast(`已切换为${THEME_NAMES[mode] ?? mode}主题（仅本次生效）`, 'info');
+    },
+    onLightThemeSelect: (palette) => {
+      themeRef.current?.applyLightTheme(palette);
+      showToast(`已切换浅色纸张：${LIGHT_THEME_NAMES[palette] ?? palette}（仅本次生效）`, 'info');
     },
     onFontSizeSelect: (val) => {
       ui.article.style.fontSize = `${val}px`;
@@ -96,18 +97,7 @@ export async function openReader(
     },
   });
   const lightbox = createReaderLightbox(document, ui.overlay, ui.article);
-
-  const applyTheme = (mode: ReaderSettings['theme']) => {
-    currentTheme = mode;
-    const resolved: 'light' | 'dark' = mode === 'auto' ? (mediaQuery?.matches ? 'dark' : 'light') : mode;
-    ui.overlay.dataset.theme = resolved;
-    if (resolved !== appliedResolvedTheme) {
-      appliedResolvedTheme = resolved;
-      themeStyle.textContent =
-        resolved === 'dark' ? `${githubMarkdownDarkCss}\n${hljsDarkCss}` : `${githubMarkdownLightCss}\n${hljsLightCss}`;
-    }
-  };
-  applyTheme(currentTheme);
+  themeRef.current = createReaderThemeController(document, ui.overlay, ui.lightThemeGroup, themeStyle, readerSettings);
 
   shadow.append(themeStyle, shellStyle, ui.overlay);
   document.documentElement.append(host);
@@ -161,11 +151,6 @@ export async function openReader(
   ui.tocClose.addEventListener('click', closeToc);
   ui.tocBackdrop.addEventListener('click', closeToc);
 
-  const onSystemThemeChange = () => {
-    if (currentTheme === 'auto') applyTheme('auto');
-  };
-  mediaQuery?.addEventListener?.('change', onSystemThemeChange);
-
   const previousOverflow = document.documentElement.style.overflow;
   const scrollX = document.defaultView?.scrollX ?? 0;
   const scrollY = document.defaultView?.scrollY ?? 0;
@@ -207,7 +192,7 @@ export async function openReader(
     clearCodeCopyTimers();
     document.removeEventListener('keydown', onKey);
     document.defaultView?.removeEventListener?.('resize', onResize);
-    mediaQuery?.removeEventListener?.('change', onSystemThemeChange);
+    themeRef.current?.dispose();
     host.remove();
     document.documentElement.style.overflow = previousOverflow;
     if (

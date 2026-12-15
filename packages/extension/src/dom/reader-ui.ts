@@ -9,6 +9,7 @@ export const defaultReaderSettings: ReaderSettings = {
   width: '860',
   defaultTocOpen: true,
   theme: 'auto',
+  lightTheme: 'paper',
 };
 
 export interface ReaderShellRefs {
@@ -23,6 +24,7 @@ export interface ReaderShellRefs {
   viewButtons: HTMLButtonElement[];
   appearanceBtn: HTMLButtonElement;
   popover: HTMLDivElement;
+  lightThemeGroup: HTMLDivElement;
   status: HTMLSpanElement;
   progressTrack: HTMLDivElement;
   progressFill: HTMLDivElement;
@@ -39,6 +41,7 @@ export interface CreateReaderShellOptions {
   hostname: string;
   readerSettings: ReaderSettings;
   onThemeSelect: (mode: ReaderSettings['theme']) => void;
+  onLightThemeSelect: (palette: ReaderSettings['lightTheme']) => void;
   onFontSizeSelect: (size: string) => void;
   onWidthSelect: (width: string) => void;
 }
@@ -50,6 +53,9 @@ const THEME_ICONS: Record<ReaderSettings['theme'], ReaderIconName> = {
 };
 
 export const THEME_NAMES: Record<string, string> = { auto: '系统', light: '浅色', dark: '深色' };
+export const LIGHT_THEME_NAMES: Record<string, string> = Object.fromEntries(
+  READER_OPTIONS.lightThemes.map(([id, label]) => [id, label]),
+);
 export const FONT_NAMES: Record<string, string> = { '14': '小', '16': '中', '19': '大' };
 export const WIDTH_NAMES: Record<string, string> = { '640': '窄', '860': '适中', '1100': '宽' };
 
@@ -120,6 +126,55 @@ function makePopoverGroup(
   return group;
 }
 
+function makeLightThemeGroup(
+  document: Document,
+  currentPalette: ReaderSettings['lightTheme'],
+  onSelect: (palette: ReaderSettings['lightTheme']) => void,
+): HTMLDivElement {
+  const group = document.createElement('div');
+  group.className = 'popover-group';
+  group.dataset.lightThemeGroup = 'true';
+  const label = document.createElement('div');
+  label.className = 'popover-label';
+  label.textContent = '浅色纸张';
+  const swatches = document.createElement('div');
+  swatches.className = 'theme-swatches';
+  swatches.setAttribute('role', 'group');
+  swatches.setAttribute('aria-label', '浅色纸张配色');
+
+  const buttons: HTMLButtonElement[] = [];
+  for (const [id, text, bg, ink] of READER_OPTIONS.lightThemes) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'theme-swatch-btn';
+    btn.dataset.lightThemeOption = id;
+    btn.classList.toggle('active', id === currentPalette);
+    btn.setAttribute('aria-pressed', String(id === currentPalette));
+    const dot = document.createElement('span');
+    dot.className = 'theme-swatch-dot';
+    dot.style.backgroundColor = bg;
+    const inkDot = document.createElement('span');
+    inkDot.className = 'theme-swatch-ink';
+    inkDot.style.backgroundColor = ink;
+    dot.append(inkDot);
+    const name = document.createElement('span');
+    name.textContent = text;
+    btn.append(dot, name);
+    btn.addEventListener('click', () => {
+      for (const item of buttons) {
+        const active = item === btn;
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-pressed', String(active));
+      }
+      onSelect(id);
+    });
+    buttons.push(btn);
+    swatches.append(btn);
+  }
+  group.append(label, swatches);
+  return group;
+}
+
 /** Builds the Shadow DOM layout, single-row header, appearance popover, and right-hand TOC shell. */
 export function createReaderShell({
   document,
@@ -127,6 +182,7 @@ export function createReaderShell({
   hostname,
   readerSettings,
   onThemeSelect,
+  onLightThemeSelect,
   onFontSizeSelect,
   onWidthSelect,
 }: CreateReaderShellOptions): ReaderShellRefs {
@@ -190,6 +246,7 @@ export function createReaderShell({
   const popover = document.createElement('div');
   popover.className = 'appearance-popover';
   popover.hidden = true;
+  const lightThemeGroup = makeLightThemeGroup(document, readerSettings.lightTheme ?? 'paper', onLightThemeSelect);
   popover.append(
     makePopoverGroup(
       document,
@@ -200,6 +257,7 @@ export function createReaderShell({
       (val) => onThemeSelect(val as ReaderSettings['theme']),
       THEME_ICONS,
     ),
+    lightThemeGroup,
     makePopoverGroup(
       document,
       '正文字号',
@@ -275,6 +333,7 @@ export function createReaderShell({
     viewButtons,
     appearanceBtn,
     popover,
+    lightThemeGroup,
     status,
     progressTrack,
     progressFill,

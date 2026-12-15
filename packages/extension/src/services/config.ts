@@ -39,6 +39,7 @@ export const readerSettingsSchema = z.object({
   width: z.enum(['640', '860', '1100']).default('860'),
   defaultTocOpen: z.boolean().default(true),
   theme: z.enum(['auto', 'light', 'dark']).default('auto'),
+  lightTheme: z.enum(['paper', 'snow', 'sage', 'latte']).default('paper'),
 });
 
 export type ReaderSettings = z.infer<typeof readerSettingsSchema>;
@@ -93,6 +94,7 @@ export const settingsSchema = z.object({
     width: '860',
     defaultTocOpen: true,
     theme: 'auto',
+    lightTheme: 'paper',
   }),
   chatSettings: chatSettingsSchema.default(defaultChatSettings),
   bridgeUrl: z
@@ -132,6 +134,7 @@ export const defaults: Settings = {
     width: '860',
     defaultTocOpen: true,
     theme: 'auto',
+    lightTheme: 'paper',
   },
   chatSettings: defaultChatSettings,
   bridgeUrl: BRIDGE_DEFAULTS.url,

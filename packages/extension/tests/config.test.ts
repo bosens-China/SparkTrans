@@ -38,6 +38,7 @@ it('keeps older profiles, strips removed fields, and fills new settings with saf
       width: '860',
       defaultTocOpen: true,
       theme: 'auto',
+      lightTheme: 'paper',
     },
   });
 });

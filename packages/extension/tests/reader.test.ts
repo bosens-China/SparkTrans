@@ -61,11 +61,15 @@ describe('reader controls', () => {
 
     const overlay = shadow.querySelector('.overlay') as HTMLElement;
     expect(overlay.dataset.theme).toBe('light');
+    expect(overlay.dataset.lightTheme).toBe('paper');
     expect(shadow.querySelector('.site-domain')).toBeNull();
     expect((shadow.querySelector('.status-pill') as HTMLElement).hidden).toBe(true);
 
     const themeBtn = (mode: 'auto' | 'light' | 'dark') =>
       shadow.querySelector(`button[data-theme-option="${mode}"]`) as HTMLButtonElement;
+    const lightPaletteBtn = (palette: 'paper' | 'snow' | 'sage' | 'latte') =>
+      shadow.querySelector(`button[data-light-theme-option="${palette}"]`) as HTMLButtonElement;
+    const lightThemeGroup = shadow.querySelector('[data-light-theme-group="true"]') as HTMLElement;
     const appearanceBtn = shadow.querySelector('button[aria-label="排版与主题"]') as HTMLButtonElement;
     const closeBtn = shadow.querySelector('button[aria-label="关闭"]') as HTMLButtonElement;
     expect(appearanceBtn.dataset.tooltip).toBe('排版与主题');
@@ -78,14 +82,23 @@ describe('reader controls', () => {
     appearanceBtn.click();
     expect(popover.hidden).toBe(false);
     expect(themeBtn('auto').getAttribute('aria-pressed')).toBe('true');
+    expect(lightThemeGroup.hidden).toBe(false);
+    expect(lightPaletteBtn('paper').getAttribute('aria-pressed')).toBe('true');
 
     const toast = shadow.querySelector('.reader-toast') as HTMLElement;
+    lightPaletteBtn('sage').click();
+    expect(overlay.dataset.lightTheme).toBe('sage');
+    expect(lightPaletteBtn('sage').getAttribute('aria-pressed')).toBe('true');
+    expect(toast.textContent).toContain('青墨');
     themeBtn('dark').click();
     expect(overlay.dataset.theme).toBe('dark');
+    expect(lightThemeGroup.hidden).toBe(true);
     expect(toast.hidden).toBe(false);
     expect(toast.textContent).toContain('深色主题');
     themeBtn('light').click();
     expect(overlay.dataset.theme).toBe('light');
+    expect(lightThemeGroup.hidden).toBe(false);
+    expect(overlay.dataset.lightTheme).toBe('sage');
     themeBtn('auto').click();
     expect(overlay.dataset.theme).toBe('light');
 

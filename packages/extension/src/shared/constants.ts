@@ -93,5 +93,11 @@ export const READER_OPTIONS = {
     ['light', '浅色'],
     ['dark', '深色'],
   ],
+  lightThemes: [
+    ['paper', '暖纸', '#f6f4ef', '#2e2b27'],
+    ['snow', '晴雪', '#ffffff', '#24292f'],
+    ['sage', '青墨', '#edf3ec', '#25332b'],
+    ['latte', '暖咖', '#f3e9d7', '#3b2f24'],
+  ],
   narrowScreenBreakpoint: 1024,
 } as const;
