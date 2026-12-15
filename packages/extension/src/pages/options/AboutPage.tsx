@@ -25,9 +25,9 @@ export function AboutPage() {
             <Badge>MIT 开源</Badge>
           </div>
           <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-            SparkTrans 是一款专为静态网页（SSG 文档站）与技术长文打造的纯前端浏览器翻译扩展。支持一键原地翻译与 Markdown
-            全屏沉浸阅读，不依赖任何公网中转服务；也可选配本机助手{' '}
-            <code className="font-mono">npx sparktrans-bridge</code> 来接入 ChatGPT 套餐一键登录。
+            SparkTrans 是一款面向技术文章与新闻阅读的纯前端 Chrome 扩展。支持一键原地翻译、Markdown 全屏沉浸阅读与网页
+            AI 聊天，不依赖任何公网中转服务；也可选配本机助手 <code className="font-mono">npx sparktrans-bridge</code>{' '}
+            接入 ChatGPT 套餐额度。
           </p>
         </div>
       </Card>
@@ -40,13 +40,13 @@ export function AboutPage() {
         />
         <ListRow
           icon={<PromptIcon className="h-4 w-4" />}
-          title="两套中文内置提示词 + XML 安全注入"
-          description="一键翻译（简化 HTML 输入、按标签 ID 回填 JSONL 译文）与沉浸阅读（Markdown 直出流式）各自独立，用户提示词通过 <user> 标签注入，统一指定目标语言与风格。"
+          title="三套中文内置提示词 + XML 安全注入"
+          description="一键翻译（简化 HTML 输入、按标签 ID 回填 JSONL 译文）、沉浸阅读（Markdown 直出流式）与网页 AI 聊天各自独立，用户提示词通过 <user> 标签安全注入，自定义目标语言、翻译风格与回答方式。"
         />
         <ListRow
           icon={<ShieldIcon className="h-4 w-4" />}
           title="本地存储与隐私"
-          description="API Key、模型配置、翻译缓存与 Token 用量全部保存在浏览器本地存储（chrome.storage.local 与 IndexedDB），不收集任何用户数据。"
+          description="API Key、模型配置、翻译缓存、AI 聊天记录与 Token 用量全部保存在浏览器本地存储（chrome.storage.local 与 IndexedDB），不收集任何用户数据。"
           right={
             <Button asChild size="sm">
               <a href={SITE_URLS.privacy} target="_blank" rel="noopener noreferrer">

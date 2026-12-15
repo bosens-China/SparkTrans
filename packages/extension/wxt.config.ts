@@ -24,7 +24,8 @@ export default defineConfig({
   vite: () => ({ plugins: [tailwindcss(), babel({ presets: [reactCompilerPreset()] }), escapeChromeNonChars] }),
   manifest: {
     name: 'SparkTrans',
-    description: '提取和翻译网页内容',
+    description: '纯前端网页翻译与阅读扩展：支持一键原地翻译、Markdown 沉浸阅读与网页 AI 问答，自带 API Key 本地运行。',
+    homepage_url: 'https://bosens-china.github.io/SparkTrans/',
     minimum_chrome_version: '116',
     permissions: ['activeTab', 'scripting', 'storage', 'contextMenus', 'offscreen', 'unlimitedStorage'],
     host_permissions: ['http://*/*', 'https://*/*'],
