@@ -36,19 +36,21 @@ import { ChatTooltipHost } from './ChatTooltip';
 
 interface ChatDrawerAppProps {
   open: boolean;
+  openSession?: number;
   theme: 'light' | 'dark';
   pageUrl: string;
   onClose: () => void;
   onLayoutChange: (width: number, dragging: boolean) => void;
 }
 
-export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }: ChatDrawerAppProps) {
+export function ChatDrawerApp({ open, openSession = 0, theme, pageUrl, onClose, onLayoutChange }: ChatDrawerAppProps) {
   const [settings, setSettings] = useState<Settings>(defaults);
   const [conversations, setConversations] = useState<ChatConversationSummary[]>([]);
   const [stats, setStats] = useState<ChatStorageStats | null>(null);
   const [activeConv, setActiveConv] = useState<ChatConversation | null>(null);
   const [activeRun, setActiveRun] = useState<ChatRunSnapshot | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [expandedSession, setExpandedSession] = useState<number | null>(null);
+  const sidebarOpen = expandedSession === openSession;
   const [drawerWidth, setDrawerWidth] = useState<number>(LIMITS.chatDrawerDefaultWidth);
   const [dragging, setDragging] = useState(false);
   const [viewportWidth, setViewportWidth] = useState<number>(() => window.innerWidth);
@@ -59,14 +61,8 @@ export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }:
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unsubRef = useRef<(() => void) | null>(null);
 
-  const normalizedUrl = useMemo(() => pageRouteKey(pageUrl), [pageUrl]);
-  const currentDomain = useMemo(() => {
-    try {
-      return new URL(pageUrl).hostname.toLowerCase();
-    } catch {
-      return window.location.hostname.toLowerCase();
-    }
-  }, [pageUrl]);
+  const normalizedUrl = pageRouteKey(pageUrl);
+  const currentDomain = (URL.canParse(pageUrl) ? new URL(pageUrl).hostname : window.location.hostname).toLowerCase();
 
   const effectiveWidth = useMemo(() => {
     const desired = sidebarOpen
@@ -151,11 +147,15 @@ export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }:
     [notify, refreshList],
   );
 
+  const clearActiveRun = useCallback(() => {
+    unsubRef.current?.();
+    unsubRef.current = null;
+    setActiveRun(null);
+  }, []);
+
   const openConversation = useCallback(
     async (id: string) => {
-      unsubRef.current?.();
-      unsubRef.current = null;
-      setActiveRun(null);
+      clearActiveRun();
       const conv = await fetchChatConversation(id);
       if (!conv) return;
       setActiveConv(conv);
@@ -165,7 +165,7 @@ export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }:
         attachRun(running.runId, conv.id, running.assistantMessageId);
       }
     },
-    [attachRun],
+    [attachRun, clearActiveRun],
   );
 
   useEffect(() => {
@@ -182,9 +182,7 @@ export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }:
         if (latestForPage) {
           await openConversation(latestForPage.id);
         } else {
-          unsubRef.current?.();
-          unsubRef.current = null;
-          setActiveRun(null);
+          clearActiveRun();
           setActiveConv(null);
         }
       })
@@ -192,7 +190,7 @@ export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }:
     return () => {
       cancelled = true;
     };
-  }, [open, normalizedUrl, openConversation]);
+  }, [open, normalizedUrl, openConversation, clearActiveRun]);
 
   useEffect(() => {
     if (!open) return;
@@ -256,9 +254,7 @@ export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }:
   };
 
   const handleNewConversation = () => {
-    unsubRef.current?.();
-    unsubRef.current = null;
-    setActiveRun(null);
+    clearActiveRun();
     setActiveConv(null);
     notify('已开启新对话', 'info');
   };
@@ -334,7 +330,7 @@ export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }:
               onRename={(id, title) => void updateHistory(id, { title }, '已重命名对话')}
               onRequestDelete={(id, title) => setPendingDelete({ id, title })}
               onOpenStorageManager={() => openOptionsHash('/chat')}
-              onCollapse={() => setSidebarOpen(false)}
+              onCollapse={() => setExpandedSession(null)}
             />
           </div>
 
@@ -343,7 +339,7 @@ export function ChatDrawerApp({ open, theme, pageUrl, onClose, onLayoutChange }:
               title={activeConv?.title || '新对话'}
               sidebarOpen={sidebarOpen}
               nearLimit={Boolean(stats?.nearLimit)}
-              onExpandSidebar={() => setSidebarOpen(true)}
+              onExpandSidebar={() => setExpandedSession(openSession)}
               onNewConversation={handleNewConversation}
               onClose={onClose}
               onOpenStorageManager={() => openOptionsHash('/chat')}

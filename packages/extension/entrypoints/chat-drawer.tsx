@@ -52,6 +52,7 @@ export default defineUnlistedScript(() => {
   const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
   let resolvedTheme: 'light' | 'dark' = mediaQuery?.matches ? 'dark' : 'light';
   let isOpen = false;
+  let openSession = 0;
   let previousFocus: HTMLElement | null = null;
   let hasFirstPaint = false;
   let openRaf1: number | undefined;
@@ -163,6 +164,7 @@ export default defineUnlistedScript(() => {
       <React.StrictMode>
         <ChatDrawerApp
           open={isOpen}
+          openSession={openSession}
           theme={resolvedTheme}
           pageUrl={currentUrl}
           onClose={() => setOpenSmoothly(false)}
@@ -181,6 +183,7 @@ export default defineUnlistedScript(() => {
   const setOpenSmoothly = (nextOpen: boolean) => {
     cancelPendingOpen();
     if (nextOpen && !isOpen) {
+      openSession += 1;
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
     if (!nextOpen && isOpen) {
