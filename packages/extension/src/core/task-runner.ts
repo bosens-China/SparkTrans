@@ -2,6 +2,8 @@ import { hasTranslationContent, JsonlTranslationStream, parseTranslations } from
 import { LIMITS, TIMINGS } from '@/src/shared/constants';
 import type { TaskDeltaEvent, TranslationMode, TranslationProgress, Unit } from '@/src/shared/types';
 import { partitionUnits } from './chunks';
+import { protectImmersiveBatch, restoreMarkdownImages } from './immersive-media';
+import { TokenRateTracker } from './token-rate';
 
 export type BatchTranslator = (
   units: Unit[],
@@ -87,9 +89,17 @@ export async function runTranslation(
   const streamingBatchChars = new Map<number, number>();
   const batchHighWater = new Map<number, number>();
   const uncacheable = new Set<string>();
+  const rateTracker = new TokenRateTracker();
   let maxPercent = 0;
 
   const syncMetrics = (finalizing = false) => {
+    if (finalizing) {
+      delete progress.tokensPerSec;
+    } else {
+      const rate = rateTracker.rate();
+      if (rate !== undefined) progress.tokensPerSec = rate;
+      else delete progress.tokensPerSec;
+    }
     if (mode === 'one_click') {
       progress.unitTotal = units.length;
       let estimatedUnits = 0;
@@ -137,28 +147,37 @@ export async function runTranslation(
       let finished = false;
       for (let attempt = 0; attempt < TIMINGS.maxRetryAttempts && !signal.aborted; attempt++) {
         const stream = mode === 'one_click' ? new JsonlTranslationStream(batch) : null;
+        const protectedBatch = mode === 'immersive' ? protectImmersiveBatch(batch) : null;
+        const batchToTranslate = protectedBatch?.units ?? batch;
+        const protectedUrls = protectedBatch?.urls ?? [];
+        let prevTextLen = 0;
         let lastImmersiveEmitAt = 0;
         for (const unit of batch) delete progress.streaming![unit.id];
         streamingBatchChars.delete(batchIndex);
         try {
-          const response = await translate(batch, signal, (text, delta) => {
+          const rawResponse = await translate(batchToTranslate, signal, (text, delta) => {
+            const chunkDelta = delta ?? text.slice(prevTextLen);
+            prevTextLen = text.length;
+            rateTracker.record(chunkDelta);
             if (mode === 'immersive') {
-              progress.streaming![batch[0]!.id] = text;
+              const restored = protectedUrls.length ? restoreMarkdownImages(text, protectedUrls, true) : text;
+              progress.streaming![batch[0]!.id] = restored;
               for (const unit of batch.slice(1)) progress.streaming![unit.id] = '';
-              streamingBatchChars.set(batchIndex, text.length);
+              streamingBatchChars.set(batchIndex, restored.length);
               syncMetrics();
               report();
               const now = Date.now();
-              const chunkHasNewline = (delta ?? text).includes('\n');
+              const chunkHasNewline = chunkDelta.includes('\n');
               if (chunkHasNewline || now - lastImmersiveEmitAt >= TIMINGS.immersiveDeltaThrottleMs) {
                 lastImmersiveEmitAt = now;
-                const streamingDelta: Record<string, string> = { [batch[0]!.id]: text };
+                const streamingDelta: Record<string, string> = { [batch[0]!.id]: restored };
                 for (const unit of batch.slice(1)) streamingDelta[unit.id] = '';
                 onDelta?.({
                   status: progress.status,
                   total: progress.total,
                   completed: progress.completed,
                   percent: progress.percent,
+                  tokensPerSec: progress.tokensPerSec,
                   streaming: streamingDelta,
                 });
               }
@@ -181,11 +200,16 @@ export async function runTranslation(
                 unitTotal: progress.unitTotal,
                 unitCompleted: progress.unitCompleted,
                 percent: progress.percent,
+                tokensPerSec: progress.tokensPerSec,
                 streaming: streamingDelta,
               });
             }
           });
           if (signal.aborted) break;
+          const response =
+            mode === 'immersive' && protectedUrls.length
+              ? restoreMarkdownImages(rawResponse, protectedUrls, false)
+              : rawResponse;
           const deltaResults: Record<string, string> = {};
           if (mode === 'immersive') {
             if (!response.trim()) {
@@ -228,6 +252,7 @@ export async function runTranslation(
             unitTotal: progress.unitTotal,
             unitCompleted: progress.unitCompleted,
             percent: progress.percent,
+            tokensPerSec: progress.tokensPerSec,
             results: deltaResults,
           });
           break;

@@ -2,10 +2,12 @@ import type { TranslationProgress } from '@/src/shared/types';
 
 export function progressText(progress: TranslationProgress, unsafe = false): string {
   if (progress.status === 'pending' || progress.status === 'running') {
+    const speed =
+      typeof progress.tokensPerSec === 'number' && progress.tokensPerSec > 0 ? ` · ${progress.tokensPerSec} tok/s` : '';
     if (typeof progress.percent === 'number') {
-      return progress.percent > 0 ? `翻译中… ${progress.percent}%` : '翻译中…';
+      return progress.percent > 0 ? `翻译中… ${progress.percent}%${speed}` : `翻译中…${speed}`;
     }
-    return progress.total > 1 ? `翻译中… ${progress.completed}/${progress.total}` : '翻译中…';
+    return progress.total > 1 ? `翻译中… ${progress.completed}/${progress.total}${speed}` : `翻译中…${speed}`;
   }
   if (progress.status === 'completed') {
     return unsafe

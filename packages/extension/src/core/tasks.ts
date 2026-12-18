@@ -176,6 +176,7 @@ function runTask(id: string, task: Task, profile: Profile, units: Input['units']
         taskId: id,
         status: task.progress.status,
         percent: task.progress.percent,
+        tokensPerSec: task.progress.tokensPerSec,
         unitTotal: task.progress.unitTotal,
         unitCompleted: task.progress.unitCompleted,
       } satisfies TaskDeltaEvent);

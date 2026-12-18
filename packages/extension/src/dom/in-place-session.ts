@@ -110,6 +110,7 @@ export function mergeProgressDelta(current: TranslationProgress, delta: TaskDelt
     unitTotal: delta.unitTotal ?? current.unitTotal,
     unitCompleted: delta.unitCompleted ?? current.unitCompleted,
     percent: delta.percent ?? current.percent,
+    tokensPerSec: delta.tokensPerSec ?? current.tokensPerSec,
     ...(delta.error !== undefined ? { error: delta.error } : {}),
     ...(delta.failed ? { failed: [...new Set([...current.failed, ...delta.failed])] } : {}),
   };

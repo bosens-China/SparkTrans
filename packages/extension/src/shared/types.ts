@@ -34,6 +34,7 @@ export interface TranslationProgress {
   unitTotal?: number;
   unitCompleted?: number;
   percent?: number;
+  tokensPerSec?: number;
   results: Record<string, string>;
   streaming?: Record<string, string>;
   failed: string[];
@@ -63,6 +64,7 @@ export interface TaskDeltaEvent {
   unitTotal?: number;
   unitCompleted?: number;
   percent?: number;
+  tokensPerSec?: number;
   results?: Record<string, string>;
   streaming?: Record<string, string>;
   failed?: string[];
