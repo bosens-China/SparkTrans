@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { Hono, type Context, type Next } from 'hono';
 import { validator } from 'hono/validator';
 import {
@@ -19,7 +20,12 @@ import { buildOpenApiDocument, renderSwaggerHtml } from './openapi';
 import { PairingCodeManager, type PairingCodeChangeHandler } from './pairing/session';
 import { CredentialStore, toAccountSummary } from './store/credentials';
 
-export const BRIDGE_VERSION = '0.1.1';
+function readBridgeVersion(): string {
+  const raw = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+  return (JSON.parse(raw) as { version: string }).version;
+}
+
+export const BRIDGE_VERSION: string = readBridgeVersion();
 
 export function isAllowedOrigin(origin: string, port: number): boolean {
   if (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://')) {

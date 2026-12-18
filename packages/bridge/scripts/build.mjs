@@ -1,4 +1,4 @@
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod, mkdir, rm } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
@@ -6,6 +6,7 @@ import ts from 'typescript';
 
 const pkgDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = resolve(pkgDir, 'dist');
+await rm(distDir, { recursive: true, force: true });
 await mkdir(distDir, { recursive: true });
 
 const external = [
