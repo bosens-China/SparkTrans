@@ -35,6 +35,7 @@ export function ChatMarkdown({ content, streaming = false, onNotify }: ChatMarkd
         container: el,
         content,
         codeCopyTimers: timersRef.current,
+        streaming,
         isStale: () => version !== renderVersionRef.current,
         onNotify,
       });
