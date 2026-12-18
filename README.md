@@ -28,7 +28,7 @@ SparkTrans 是一款纯前端本地运行的 Chrome 扩展，将网页原地翻�
 npx sparktrans-bridge
 ```
 
-启动后，将终端输出的 8 位配对码粘贴到扩展的模型配置页即可完成配对。服务仅监听 `127.0.0.1`，详细参数见 [sparktrans-bridge 说明](packages/bridge/README.md)。
+启动后，将终端输出的 8 位配对码粘贴到扩展的模型配置页即可完成一次性配对；凭证会保存在本机，后续重启自动复用，无需重复填写。如需开机自动后台运行，可执行 `npx sparktrans-bridge service install`（可随时 `service uninstall` 卸载）。服务仅监听 `127.0.0.1`，详细参数见 [sparktrans-bridge 说明](packages/bridge/README.md)。
 
 ## 隐私说明
 
