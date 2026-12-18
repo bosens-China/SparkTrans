@@ -25,7 +25,12 @@ export function BridgePairingForm({
         }
       }}
     >
-      <p className="leading-relaxed text-[var(--text-muted)]">输入本地助手终端显示的 8 位数字配对码。</p>
+      <div className="space-y-1">
+        <p className="leading-relaxed text-[var(--text-muted)]">输入本地助手终端显示的 8 位数字配对码。</p>
+        <p className="text-[11px] leading-relaxed text-[var(--text-muted)]/90">
+          仅首次连接需要填写；配对成功后凭证会保存在本机，关机重启只需启动助手即可自动重连。
+        </p>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           type="text"
