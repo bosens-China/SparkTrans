@@ -57,7 +57,7 @@ export class PairingCodeManager {
       throw new SiwcError('INVALID_PAIRING_CODE', 401, '配对码不正确，请核对终端显示的 8 位数字。');
     }
 
-    const pairingKey = await this.store.getPairingKey();
+    const pairingKey = await this.store.confirmPairing();
     // Another exchange may have consumed this code while the key was being read.
     if (this.code !== code) {
       throw new SiwcError('INVALID_PAIRING_CODE', 401, '配对码已使用，请复制终端显示的新配对码。');

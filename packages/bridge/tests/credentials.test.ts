@@ -136,6 +136,30 @@ describe('CredentialStore', () => {
     expect(snapshot.accounts).toHaveLength(1);
     expect(snapshot.accounts[0]?.clientId).toBe('oaiapp_2');
   });
+
+  it('tracks pairing completion for startup reuse banners while staying backward compatible', async () => {
+    const dir = await makeTempDir();
+    const store = new CredentialStore(dir);
+
+    const before = await store.getStartupSummary();
+    expect(before.hasExistingPairing).toBe(false);
+    expect(before.accountCount).toBe(0);
+
+    const key = await store.confirmPairing();
+    expect(key).toBe(before.pairingKey);
+
+    const after = await store.getStartupSummary();
+    expect(after.hasExistingPairing).toBe(true);
+    expect(after.pairingKey).toBe(key);
+
+    // Legacy state.json with saved accounts but without pairedAt should still count as existing pairing.
+    const legacyDir = await makeTempDir();
+    const legacyStore = new CredentialStore(legacyDir);
+    await legacyStore.upsertAccount(sampleAccount());
+    const legacySummary = await legacyStore.getStartupSummary();
+    expect(legacySummary.hasExistingPairing).toBe(true);
+    expect(legacySummary.accountCount).toBe(1);
+  });
 });
 
 it('locks one credential directory until its owner releases it', async () => {

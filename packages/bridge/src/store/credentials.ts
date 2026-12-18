@@ -30,6 +30,7 @@ export type StoredChatGPTAccount = z.infer<typeof storedAccountSchema>;
 const stateFileSchema = z.object({
   version: z.literal(1),
   pairingKey: z.string().min(32).optional(),
+  pairedAt: z.string().optional(),
   extAgentHostId: z.string().min(1),
   activeClientId: z.string().nullable(),
   accounts: z.array(storedAccountSchema),
@@ -132,6 +133,33 @@ export class CredentialStore {
       const pairingKey = randomBytes(32).toString('base64url');
       await this.writeAtomic({ ...state, pairingKey });
       return pairingKey;
+    });
+  }
+
+  async confirmPairing(): Promise<string> {
+    return this.runSerialized(async () => {
+      const state = await this.loadOrCreate();
+      const pairingKey = state.pairingKey ?? randomBytes(32).toString('base64url');
+      const pairedAt = state.pairedAt ?? new Date().toISOString();
+      if (state.pairingKey !== pairingKey || state.pairedAt !== pairedAt) {
+        await this.writeAtomic({ ...state, pairingKey, pairedAt });
+      }
+      return pairingKey;
+    });
+  }
+
+  async getStartupSummary(): Promise<{ pairingKey: string; hasExistingPairing: boolean; accountCount: number }> {
+    return this.runSerialized(async () => {
+      const state = await this.loadOrCreate();
+      const pairingKey = state.pairingKey ?? randomBytes(32).toString('base64url');
+      if (!state.pairingKey) {
+        await this.writeAtomic({ ...state, pairingKey });
+      }
+      return {
+        pairingKey,
+        hasExistingPairing: Boolean(state.pairedAt || state.accounts.length > 0),
+        accountCount: state.accounts.length,
+      };
     });
   }
 
