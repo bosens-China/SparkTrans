@@ -85,6 +85,7 @@ export function PopupChatActions({
 }: PopupChatActionsProps) {
   const isDomainHidden = Boolean(currentHost && settings.chatSettings.hiddenDomains.includes(currentHost));
   const isGloballyOff = !settings.chatSettings.fabEnabled;
+  const canHideCurrentHost = Boolean(currentHost && !disabled && !isGloballyOff && !isDomainHidden);
 
   const restoreFab = () => {
     void changeSettings((curr) => ({
@@ -103,13 +104,26 @@ export function PopupChatActions({
       .catch(() => onError('恢复悬浮图标失败，请重试。'));
   };
 
+  const hideCurrentHostFab = () => {
+    if (!currentHost) return;
+    void changeSettings((curr) => ({
+      ...curr,
+      chatSettings: {
+        ...curr.chatSettings,
+        hiddenDomains: [...new Set([...curr.chatSettings.hiddenDomains, currentHost])],
+      },
+    }))
+      .then((updated) => onRestored(updated, `已在 ${currentHost} 隐藏悬浮 AI 图标，可随时在此恢复。`))
+      .catch(() => onError('隐藏悬浮图标失败，请重试。'));
+  };
+
   return (
     <>
       <Button className="w-full justify-center" disabled={disabled} onClick={onOpenChat}>
         <SparkIcon className="h-3.5 w-3.5" />
         AI 聊天
       </Button>
-      {(isDomainHidden || isGloballyOff) && (
+      {isDomainHidden || isGloballyOff ? (
         <button
           type="button"
           className="cursor-pointer self-center text-[11px] text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text)] hover:underline"
@@ -117,7 +131,15 @@ export function PopupChatActions({
         >
           {isGloballyOff ? '恢复显示网页悬浮 AI 图标' : '恢复此网站悬浮 AI 图标'}
         </button>
-      )}
+      ) : canHideCurrentHost ? (
+        <button
+          type="button"
+          className="cursor-pointer self-center text-[11px] text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text)] hover:underline"
+          onClick={hideCurrentHostFab}
+        >
+          在此网站隐藏悬浮 AI 图标
+        </button>
+      ) : null}
     </>
   );
 }
