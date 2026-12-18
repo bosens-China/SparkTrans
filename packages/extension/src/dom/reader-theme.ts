@@ -7,19 +7,26 @@ import type { ReaderSettings } from '@/src/services/config';
 export interface ReaderThemeController {
   applyTheme: (mode: ReaderSettings['theme']) => void;
   applyLightTheme: (palette: ReaderSettings['lightTheme']) => void;
+  applyDarkTheme: (palette: ReaderSettings['darkTheme']) => void;
   dispose: () => void;
 }
 
-/** Manages light/dark mode resolution, fixed dark theme, and light-only paper palettes. */
+export interface ReaderThemeTargets {
+  overlay: HTMLDivElement;
+  lightThemeGroup: HTMLDivElement;
+  darkThemeGroup: HTMLDivElement;
+}
+
+/** Manages light/dark mode resolution and light/dark reader palettes. */
 export function createReaderThemeController(
   document: Document,
-  overlay: HTMLDivElement,
-  lightThemeGroup: HTMLDivElement,
+  { overlay, lightThemeGroup, darkThemeGroup }: ReaderThemeTargets,
   themeStyle: HTMLStyleElement,
-  readerSettings: Pick<ReaderSettings, 'theme' | 'lightTheme'>,
+  readerSettings: Pick<ReaderSettings, 'theme' | 'lightTheme' | 'darkTheme'>,
 ): ReaderThemeController {
   let currentTheme: ReaderSettings['theme'] = readerSettings.theme ?? 'auto';
   let currentLightTheme: ReaderSettings['lightTheme'] = readerSettings.lightTheme ?? 'paper';
+  let currentDarkTheme: ReaderSettings['darkTheme'] = readerSettings.darkTheme ?? 'charcoal';
   let appliedResolvedTheme: 'light' | 'dark' | undefined;
   const mediaQuery = document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)');
 
@@ -28,7 +35,9 @@ export function createReaderThemeController(
       currentTheme === 'auto' ? (mediaQuery?.matches ? 'dark' : 'light') : currentTheme;
     overlay.dataset.theme = resolved;
     overlay.dataset.lightTheme = currentLightTheme;
+    overlay.dataset.darkTheme = currentDarkTheme;
     lightThemeGroup.hidden = resolved === 'dark';
+    darkThemeGroup.hidden = resolved === 'light';
     if (resolved !== appliedResolvedTheme) {
       appliedResolvedTheme = resolved;
       themeStyle.textContent =
@@ -49,6 +58,10 @@ export function createReaderThemeController(
     },
     applyLightTheme(palette) {
       currentLightTheme = palette;
+      sync();
+    },
+    applyDarkTheme(palette) {
+      currentDarkTheme = palette;
       sync();
     },
     dispose() {

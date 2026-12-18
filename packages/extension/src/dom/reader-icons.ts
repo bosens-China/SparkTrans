@@ -35,9 +35,15 @@ const ICON_SPECS: Record<ReaderIconName, SvgSpec> = {
     { tag: 'path', attrs: { d: 'M16 16h5v5' } },
   ],
   appearance: [
-    { tag: 'path', attrs: { d: 'M4 7V4h16v3' } },
-    { tag: 'path', attrs: { d: 'M9 20h6' } },
-    { tag: 'path', attrs: { d: 'M12 4v16' } },
+    { tag: 'line', attrs: { x1: '21', x2: '14', y1: '4', y2: '4' } },
+    { tag: 'line', attrs: { x1: '10', x2: '3', y1: '4', y2: '4' } },
+    { tag: 'line', attrs: { x1: '21', x2: '12', y1: '12', y2: '12' } },
+    { tag: 'line', attrs: { x1: '8', x2: '3', y1: '12', y2: '12' } },
+    { tag: 'line', attrs: { x1: '21', x2: '16', y1: '20', y2: '20' } },
+    { tag: 'line', attrs: { x1: '12', x2: '3', y1: '20', y2: '20' } },
+    { tag: 'line', attrs: { x1: '14', x2: '14', y1: '2', y2: '6' } },
+    { tag: 'line', attrs: { x1: '8', x2: '8', y1: '10', y2: '14' } },
+    { tag: 'line', attrs: { x1: '16', x2: '16', y1: '18', y2: '22' } },
   ],
   toc: [
     { tag: 'path', attrs: { d: 'M3 6h18' } },
@@ -45,8 +51,10 @@ const ICON_SPECS: Record<ReaderIconName, SvgSpec> = {
     { tag: 'path', attrs: { d: 'M3 18h15' } },
   ],
   stop: [
-    { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
-    { tag: 'rect', attrs: { x: '9', y: '9', width: '6', height: '6', rx: '1' } },
+    {
+      tag: 'rect',
+      attrs: { x: '6', y: '6', width: '12', height: '12', rx: '2.5', fill: 'currentColor', stroke: 'none' },
+    },
   ],
   sun: [
     { tag: 'circle', attrs: { cx: '12', cy: '12', r: '4' } },

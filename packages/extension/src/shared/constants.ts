@@ -95,9 +95,15 @@ export const READER_OPTIONS = {
   ],
   lightThemes: [
     ['paper', '暖纸', '#f6f4ef', '#2e2b27'],
-    ['snow', '晴雪', '#ffffff', '#24292f'],
+    ['snow', '晴雪', '#fbfbfc', '#24292f'],
+    ['mist', '雾灰', '#f2f3f5', '#2b3038'],
     ['sage', '青墨', '#edf3ec', '#25332b'],
+    ['sky', '晴空', '#eef4f8', '#243442'],
     ['latte', '暖咖', '#f3e9d7', '#3b2f24'],
+  ],
+  darkThemes: [
+    ['charcoal', '柔炭', '#16171a', '#d6d7dc'],
+    ['midnight', '夜蓝', '#0f172a', '#d8e1ee'],
   ],
   narrowScreenBreakpoint: 1024,
 } as const;

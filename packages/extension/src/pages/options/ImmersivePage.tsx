@@ -90,7 +90,7 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
         <ListRow
           icon={<SunMoonIcon className="h-4 w-4" />}
           title="默认阅读主题"
-          description="设置沉浸阅读层的默认配色模式，深色模式固定为黑夜配色。"
+          description="设置沉浸阅读层的默认配色模式，可分别自定义浅色纸张与深色配色。"
           right={
             <Select
               ariaLabel="默认阅读主题"
@@ -123,7 +123,7 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
           title="浅色纸张配色"
           description={
             reader.theme === 'dark'
-              ? '深色模式固定为黑夜配色；切换为「跟随系统」或「浅色」时生效。'
+              ? '当前固定为深色模式；切换为「跟随系统」或「浅色」时生效。'
               : '针对技术长文与新闻排版调校的浅色纸张，阅读时也可在顶栏随时切换。'
           }
           right={
@@ -154,6 +154,59 @@ export function ImmersivePage({ settings, saving, onUpdateReader, onNotify }: Im
                       aria-hidden="true"
                     >
                       <span className="h-1.5 w-1.5 rounded-full opacity-75" style={{ backgroundColor: ink }} />
+                    </span>
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          }
+        />
+
+        <ListRow
+          icon={
+            <span
+              className="inline-block h-4 w-4 rounded-full border border-black/15 dark:border-white/20"
+              style={{
+                backgroundColor: READER_OPTIONS.darkThemes.find(([val]) => val === reader.darkTheme)?.[2] ?? '#16171a',
+              }}
+              aria-hidden="true"
+            />
+          }
+          title="深色阅读配色"
+          description={
+            reader.theme === 'light'
+              ? '当前固定为浅色模式；切换为「跟随系统」或「深色」时生效。'
+              : '夜间低眩光深色配色，阅读时也可在顶栏随时切换。'
+          }
+          right={
+            <div className="flex flex-wrap items-center justify-end gap-1.5" role="group" aria-label="深色阅读配色">
+              {READER_OPTIONS.darkThemes.map(([val, label, bg, ink]) => {
+                const active = reader.darkTheme === val;
+                const disabled = saving || reader.theme === 'light';
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={active}
+                    onClick={() => {
+                      void onUpdateReader({ darkTheme: val }).then((ok) => {
+                        if (ok) onNotify(`已保存深色阅读配色（${label}）。`, 'success');
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
+                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] enabled:hover:bg-[var(--surface-hover)]'
+                    } ${disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'}`}
+                  >
+                    <span
+                      className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white/25"
+                      style={{ backgroundColor: bg }}
+                      aria-hidden="true"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full opacity-80" style={{ backgroundColor: ink }} />
                     </span>
                     <span>{label}</span>
                   </button>

@@ -35,22 +35,6 @@
   line-height: 1.75;
   overflow: auto;
 }
-.overlay[data-theme='dark'] {
-  --bg: #16171a;
-  --surface: #1d1f24;
-  --surface-glass: rgba(22, 23, 26, 0.88);
-  --surface-muted: #25272e;
-  --surface-hover: #2e313a;
-  --code-bg: #1c1e24;
-  --code-header-bg: #22252c;
-  --code-scroll: rgba(214, 215, 220, 0.2);
-  --border: #2b2e37;
-  --text: #d6d7dc;
-  --text-muted: #9496a0;
-  --accent: #e4e4e7;
-  --accent-fg: #16171a;
-  color-scheme: dark;
-}
 button {
   font: inherit;
   cursor: pointer;
@@ -92,6 +76,7 @@ header {
   flex-shrink: 0;
   font-size: 12px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   background: var(--surface-muted);
   border-radius: 999px;

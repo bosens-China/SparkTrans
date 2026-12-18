@@ -10,11 +10,13 @@ export const defaultReaderSettings: ReaderSettings = {
   defaultTocOpen: true,
   theme: 'auto',
   lightTheme: 'paper',
+  darkTheme: 'charcoal',
 };
 
 export interface ReaderShellRefs {
   overlay: HTMLDivElement;
   header: HTMLElement;
+  docTitle: HTMLSpanElement;
   article: HTMLElement;
   aside: HTMLElement;
   tocItems: HTMLElement;
@@ -25,6 +27,7 @@ export interface ReaderShellRefs {
   appearanceBtn: HTMLButtonElement;
   popover: HTMLDivElement;
   lightThemeGroup: HTMLDivElement;
+  darkThemeGroup: HTMLDivElement;
   status: HTMLSpanElement;
   progressTrack: HTMLDivElement;
   progressFill: HTMLDivElement;
@@ -42,6 +45,7 @@ export interface CreateReaderShellOptions {
   readerSettings: ReaderSettings;
   onThemeSelect: (mode: ReaderSettings['theme']) => void;
   onLightThemeSelect: (palette: ReaderSettings['lightTheme']) => void;
+  onDarkThemeSelect: (palette: ReaderSettings['darkTheme']) => void;
   onFontSizeSelect: (size: string) => void;
   onWidthSelect: (width: string) => void;
 }
@@ -55,6 +59,9 @@ const THEME_ICONS: Record<ReaderSettings['theme'], ReaderIconName> = {
 export const THEME_NAMES: Record<string, string> = { auto: '系统', light: '浅色', dark: '深色' };
 export const LIGHT_THEME_NAMES: Record<string, string> = Object.fromEntries(
   READER_OPTIONS.lightThemes.map(([id, label]) => [id, label]),
+);
+export const DARK_THEME_NAMES: Record<string, string> = Object.fromEntries(
+  READER_OPTIONS.darkThemes.map(([id, label]) => [id, label]),
 );
 export const FONT_NAMES: Record<string, string> = { '14': '小', '16': '中', '19': '大' };
 export const WIDTH_NAMES: Record<string, string> = { '640': '窄', '860': '适中', '1100': '宽' };
@@ -126,28 +133,34 @@ function makePopoverGroup(
   return group;
 }
 
-function makeLightThemeGroup(
+function makePaletteGroup<T extends string>(
   document: Document,
-  currentPalette: ReaderSettings['lightTheme'],
-  onSelect: (palette: ReaderSettings['lightTheme']) => void,
+  labelText: string,
+  ariaLabel: string,
+  groupAttr: 'lightThemeGroup' | 'darkThemeGroup',
+  optionAttr: 'lightThemeOption' | 'darkThemeOption',
+  palettes: ReadonlyArray<readonly [T, string, string, string]>,
+  currentPalette: T,
+  onSelect: (palette: T) => void,
 ): HTMLDivElement {
   const group = document.createElement('div');
   group.className = 'popover-group';
-  group.dataset.lightThemeGroup = 'true';
+  group.dataset[groupAttr] = 'true';
   const label = document.createElement('div');
   label.className = 'popover-label';
-  label.textContent = '浅色纸张';
+  label.textContent = labelText;
   const swatches = document.createElement('div');
   swatches.className = 'theme-swatches';
+  if (palettes.length === 2) swatches.dataset.columns = '2';
   swatches.setAttribute('role', 'group');
-  swatches.setAttribute('aria-label', '浅色纸张配色');
+  swatches.setAttribute('aria-label', ariaLabel);
 
   const buttons: HTMLButtonElement[] = [];
-  for (const [id, text, bg, ink] of READER_OPTIONS.lightThemes) {
+  for (const [id, text, bg, ink] of palettes) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'theme-swatch-btn';
-    btn.dataset.lightThemeOption = id;
+    btn.dataset[optionAttr] = id;
     btn.classList.toggle('active', id === currentPalette);
     btn.setAttribute('aria-pressed', String(id === currentPalette));
     const dot = document.createElement('span');
@@ -183,6 +196,7 @@ export function createReaderShell({
   readerSettings,
   onThemeSelect,
   onLightThemeSelect,
+  onDarkThemeSelect,
   onFontSizeSelect,
   onWidthSelect,
 }: CreateReaderShellOptions): ReaderShellRefs {
@@ -246,7 +260,26 @@ export function createReaderShell({
   const popover = document.createElement('div');
   popover.className = 'appearance-popover';
   popover.hidden = true;
-  const lightThemeGroup = makeLightThemeGroup(document, readerSettings.lightTheme ?? 'paper', onLightThemeSelect);
+  const lightThemeGroup = makePaletteGroup(
+    document,
+    '浅色纸张',
+    '浅色纸张配色',
+    'lightThemeGroup',
+    'lightThemeOption',
+    READER_OPTIONS.lightThemes,
+    readerSettings.lightTheme ?? 'paper',
+    onLightThemeSelect,
+  );
+  const darkThemeGroup = makePaletteGroup(
+    document,
+    '深色配色',
+    '深色阅读配色',
+    'darkThemeGroup',
+    'darkThemeOption',
+    READER_OPTIONS.darkThemes,
+    readerSettings.darkTheme ?? 'charcoal',
+    onDarkThemeSelect,
+  );
   popover.append(
     makePopoverGroup(
       document,
@@ -258,6 +291,7 @@ export function createReaderShell({
       THEME_ICONS,
     ),
     lightThemeGroup,
+    darkThemeGroup,
     makePopoverGroup(
       document,
       '正文字号',
@@ -324,6 +358,7 @@ export function createReaderShell({
   return {
     overlay,
     header,
+    docTitle,
     article,
     aside,
     tocItems,
@@ -334,6 +369,7 @@ export function createReaderShell({
     appearanceBtn,
     popover,
     lightThemeGroup,
+    darkThemeGroup,
     status,
     progressTrack,
     progressFill,

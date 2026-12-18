@@ -1,20 +1,37 @@
-/* Light-only editorial palettes tailored for technical articles and news. Dark mode stays fixed. */
+/* Editorial light and dark palettes tailored for long-form technical articles and news. */
 .overlay[data-theme='light'][data-light-theme='snow'] {
-  --bg: #ffffff;
+  --bg: #fbfbfc;
   --surface: #ffffff;
-  --surface-glass: rgba(255, 255, 255, 0.9);
-  --surface-muted: #f3f4f6;
-  --surface-hover: #e5e7eb;
-  --code-bg: #f6f8fa;
-  --code-header-bg: #eef1f4;
+  --surface-glass: rgba(251, 251, 252, 0.9);
+  --surface-muted: #f1f3f5;
+  --surface-hover: #e5e8ec;
+  --code-bg: #f4f6f8;
+  --code-header-bg: #ebeef2;
   --code-scroll: rgba(36, 41, 47, 0.18);
-  --border: #e5e7eb;
+  --border: #e3e6ea;
   --text: #24292f;
   --text-muted: #57606a;
   --heading: #111827;
   --link: #0969da;
   --accent: #1f2328;
   --accent-fg: #ffffff;
+}
+.overlay[data-theme='light'][data-light-theme='mist'] {
+  --bg: #f2f3f5;
+  --surface: #f8f9fa;
+  --surface-glass: rgba(242, 243, 245, 0.9);
+  --surface-muted: #e5e7eb;
+  --surface-hover: #dadde3;
+  --code-bg: #e9ebef;
+  --code-header-bg: #dfe2e8;
+  --code-scroll: rgba(43, 48, 56, 0.18);
+  --border: #d5d9e0;
+  --text: #2b3038;
+  --text-muted: #5c6470;
+  --heading: #16191f;
+  --link: #1d5fa7;
+  --accent: #222730;
+  --accent-fg: #f8f9fa;
 }
 .overlay[data-theme='light'][data-light-theme='sage'] {
   --bg: #edf3ec;
@@ -33,6 +50,23 @@
   --accent: #1f3328;
   --accent-fg: #f4f9f3;
 }
+.overlay[data-theme='light'][data-light-theme='sky'] {
+  --bg: #eef4f8;
+  --surface: #f6fafc;
+  --surface-glass: rgba(238, 244, 248, 0.9);
+  --surface-muted: #e0ebf2;
+  --surface-hover: #d3e2ec;
+  --code-bg: #e5eff5;
+  --code-header-bg: #dbe8f0;
+  --code-scroll: rgba(36, 52, 66, 0.18);
+  --border: #cddce6;
+  --text: #243442;
+  --text-muted: #526778;
+  --heading: #132230;
+  --link: #0f5ea8;
+  --accent: #1b2e3d;
+  --accent-fg: #f5fafe;
+}
 .overlay[data-theme='light'][data-light-theme='latte'] {
   --bg: #f3e9d7;
   --surface: #faf3e6;
@@ -50,10 +84,46 @@
   --accent: #33261b;
   --accent-fg: #fbf6ec;
 }
+.overlay[data-theme='dark'] {
+  --bg: #16171a;
+  --surface: #1d1f24;
+  --surface-glass: rgba(22, 23, 26, 0.88);
+  --surface-muted: #25272e;
+  --surface-hover: #2e313a;
+  --code-bg: #1c1e24;
+  --code-header-bg: #22252c;
+  --code-scroll: rgba(214, 215, 220, 0.2);
+  --border: #2b2e37;
+  --text: #d6d7dc;
+  --text-muted: #9496a0;
+  --accent: #e4e4e7;
+  --accent-fg: #16171a;
+  color-scheme: dark;
+}
+.overlay[data-theme='dark'][data-dark-theme='midnight'] {
+  --bg: #0f172a;
+  --surface: #162036;
+  --surface-glass: rgba(15, 23, 42, 0.88);
+  --surface-muted: #1e293b;
+  --surface-hover: #273549;
+  --code-bg: #151f33;
+  --code-header-bg: #1c2840;
+  --code-scroll: rgba(216, 225, 238, 0.22);
+  --border: #26344b;
+  --text: #d8e1ee;
+  --text-muted: #93a4bc;
+  --heading: #f1f5f9;
+  --link: #7cb3fc;
+  --accent: #e2e8f0;
+  --accent-fg: #0f172a;
+}
 .theme-swatches {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
+}
+.theme-swatches[data-columns='2'] {
+  grid-template-columns: repeat(2, 1fr);
 }
 .theme-swatch-btn {
   display: flex;
@@ -88,6 +158,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+.overlay[data-theme='dark'] .theme-swatch-dot {
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.12);
 }
 .theme-swatch-ink {
   width: 6px;

@@ -1,16 +1,23 @@
+import {
+  applyTaskDelta,
+  assembleImmersiveTranslation,
+  buildTitleUnit,
+  mergeStreamingMap,
+} from '@/src/core/immersive-media';
 import { progressText } from '@/src/core/translation-status';
 import type { ReaderSettings } from '@/src/services/config';
 import { READER_OPTIONS, TIMINGS } from '@/src/shared/constants';
 import { sendTaskControl, subscribeTask } from '@/src/shared/messages';
-import type { TaskDeltaEvent, TranslationProgress } from '@/src/shared/types';
+import type { TranslationProgress } from '@/src/shared/types';
 import { markdownUnits } from './markdown';
 import { createReaderLightbox, readerLightboxCss } from './reader-lightbox';
-import { renderReaderArticle } from './reader-markdown';
+import { renderReaderArticle, updateActiveTocItem } from './reader-markdown';
 import readerContentCss from './reader-content.css?raw';
 import { createReaderThemeController, type ReaderThemeController } from './reader-theme';
 import readerThemesCss from './reader-themes.css?raw';
 import {
   createReaderShell,
+  DARK_THEME_NAMES,
   defaultReaderSettings,
   FONT_NAMES,
   LIGHT_THEME_NAMES,
@@ -22,26 +29,15 @@ import readerShellCss from './reader.css?raw';
 
 let activeDismiss: (() => void) | undefined;
 
-function mergeStreaming(
-  existing: Record<string, string> | undefined,
-  incoming: Record<string, string> | undefined,
-): Record<string, string> {
-  const merged = { ...existing };
-  if (!incoming) return merged;
-  for (const [id, text] of Object.entries(incoming)) {
-    if (!(id in merged) || text.length >= (merged[id]?.length ?? 0)) merged[id] = text;
-  }
-  return merged;
-}
-
 export async function openReader(
   document: Document,
   title: string,
   markdown: string,
   readerSettings: ReaderSettings = defaultReaderSettings,
 ): Promise<void> {
-  const units = markdownUnits(markdown);
-  if (!units.length) throw new Error('页面没有可翻译的正文。');
+  const contentUnits = markdownUnits(markdown);
+  if (!contentUnits.length) throw new Error('页面没有可翻译的正文。');
+  const units = title.trim() ? [buildTitleUnit(title, contentUnits[0]?.path), ...contentUnits] : contentUnits;
   const meta = {
     domain: document.location?.hostname || undefined,
     url: document.location?.href || undefined,
@@ -87,6 +83,10 @@ export async function openReader(
       themeRef.current?.applyLightTheme(palette);
       showToast(`已切换浅色纸张：${LIGHT_THEME_NAMES[palette] ?? palette}（仅本次生效）`, 'info');
     },
+    onDarkThemeSelect: (palette) => {
+      themeRef.current?.applyDarkTheme(palette);
+      showToast(`已切换深色配色：${DARK_THEME_NAMES[palette] ?? palette}（仅本次生效）`, 'info');
+    },
     onFontSizeSelect: (val) => {
       ui.article.style.fontSize = `${val}px`;
       showToast(`已切换正文字号：${FONT_NAMES[val] ?? val}（仅本次生效）`, 'info');
@@ -97,7 +97,7 @@ export async function openReader(
     },
   });
   const lightbox = createReaderLightbox(document, ui.overlay, ui.article);
-  themeRef.current = createReaderThemeController(document, ui.overlay, ui.lightThemeGroup, themeStyle, readerSettings);
+  themeRef.current = createReaderThemeController(document, ui, themeStyle, readerSettings);
 
   shadow.append(themeStyle, shellStyle, ui.overlay);
   document.documentElement.append(host);
@@ -159,9 +159,11 @@ export async function openReader(
   let unsubscribeTask: (() => void) | undefined;
   const codeCopyTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
   let translated = '';
+  let translatedTitle: string | undefined;
   let taskRunning = true;
   let closed = false;
   let lastRendered = '';
+  const fallbackTitle = title || document.location?.hostname || '沉浸阅读';
   let currentProgress: TranslationProgress = {
     status: 'pending',
     total: 0,
@@ -223,18 +225,30 @@ export async function openReader(
     });
   });
 
+  const syncHeaderTitle = () => {
+    if (currentView === 'original') {
+      ui.docTitle.textContent = fallbackTitle;
+      return;
+    }
+    const headingFallback = ui.article.querySelector('h1')?.textContent?.trim();
+    ui.docTitle.textContent = translatedTitle || headingFallback || fallbackTitle;
+  };
+
   const render = async () => {
     const content = currentView === 'original' ? markdown : translated;
-    const isWaitingForStream = currentView === 'translation' && !content.trim() && taskRunning;
-    const key = `${currentView}\0${isWaitingForStream ? '__waiting__' : content}`;
+    const isStreamingView = currentView === 'translation' && taskRunning;
+    const isWaitingForStream = isStreamingView && !content.trim();
+    const key = `${currentView}\0${isStreamingView ? '1' : '0'}\0${isWaitingForStream ? '__waiting__' : content}`;
+    syncHeaderTitle();
     if (key === lastRendered) return;
     lastRendered = key;
-    clearCodeCopyTimers();
     const count = await renderReaderArticle({
       document,
       article: ui.article,
       tocItems: ui.tocItems,
+      header: ui.header,
       content,
+      streaming: isStreamingView,
       isWaitingForStream,
       codeCopyTimers,
       isStale: () => lastRendered !== key || closed,
@@ -245,19 +259,12 @@ export async function openReader(
     });
     if (lastRendered === key && !closed) {
       hasHeadings = count > 0;
+      syncHeaderTitle();
       syncLayout();
     }
   };
 
-  ui.overlay.addEventListener('scroll', () => {
-    const headings = [...ui.article.querySelectorAll('h1,h2,h3')];
-    let active = 0;
-    const threshold = ui.header.getBoundingClientRect().bottom + 30;
-    headings.forEach((heading, index) => {
-      if (heading.getBoundingClientRect().top <= threshold) active = index;
-    });
-    [...ui.tocItems.children].forEach((item, index) => item.classList.toggle('active', index === active));
-  });
+  ui.overlay.addEventListener('scroll', () => updateActiveTocItem(ui.article, ui.tocItems, ui.header));
 
   for (const button of ui.viewButtons) {
     button.addEventListener('click', () => {
@@ -277,9 +284,9 @@ export async function openReader(
     if (closed) return;
     const running = progress.status === 'running' || progress.status === 'pending';
     taskRunning = running;
-    translated = running
-      ? units.map((unit) => progress.results[unit.id] ?? progress.streaming?.[unit.id] ?? '').join('')
-      : units.map((unit) => progress.results[unit.id] ?? unit.text).join('');
+    const assembled = assembleImmersiveTranslation(units, progress, running);
+    translated = assembled.body;
+    translatedTitle = assembled.title;
     const percent = progress.percent ?? Math.round((progress.completed / Math.max(progress.total, 1)) * 100);
     ui.progressTrack.setAttribute('aria-valuenow', String(percent));
     ui.progressFill.style.width = `${percent}%`;
@@ -300,11 +307,13 @@ export async function openReader(
   const stopOnUnavailable = (message: string) => {
     unsubscribeTask?.();
     unsubscribeTask = undefined;
+    taskRunning = false;
     setTaskStatus(message);
     ui.cancel.hidden = true;
     ui.cancel.disabled = true;
     ui.progressTrack.hidden = true;
     ui.force.disabled = false;
+    void render();
   };
 
   const connectStream = () => {
@@ -316,25 +325,13 @@ export async function openReader(
             ? {
                 ...snapshot,
                 results: { ...currentProgress.results, ...snapshot.results },
-                streaming: mergeStreaming(currentProgress.streaming, snapshot.streaming),
+                streaming: mergeStreamingMap(currentProgress.streaming, snapshot.streaming),
               }
             : snapshot;
         applyProgress(currentProgress);
       },
-      onDelta(delta: TaskDeltaEvent) {
-        currentProgress = {
-          ...currentProgress,
-          status: delta.status,
-          total: delta.total,
-          completed: delta.completed,
-          unitTotal: delta.unitTotal ?? currentProgress.unitTotal,
-          unitCompleted: delta.unitCompleted ?? currentProgress.unitCompleted,
-          percent: delta.percent ?? currentProgress.percent,
-          results: delta.results ? { ...currentProgress.results, ...delta.results } : currentProgress.results,
-          streaming: mergeStreaming(currentProgress.streaming, delta.streaming),
-          ...(delta.error !== undefined ? { error: delta.error } : {}),
-          ...(delta.failed ? { failed: [...new Set([...currentProgress.failed, ...delta.failed])] } : {}),
-        };
+      onDelta(delta) {
+        currentProgress = applyTaskDelta(currentProgress, delta);
         applyProgress(currentProgress);
       },
       onMissing: () => stopOnUnavailable('任务已中断，请重新翻译。'),

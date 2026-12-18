@@ -397,4 +397,76 @@ describe('reader controls', () => {
     expect(statusPill.dataset.tone).toBe('subtle');
     (shadow.querySelector('button[aria-label="关闭"]') as HTMLButtonElement).click();
   });
+
+  it('syncs translated title from <spark-title>, displays tok/s while streaming, and supports extended light/dark palettes', async () => {
+    const document = setupDom();
+    let emitToReader: ((event: unknown) => void) | undefined;
+    vi.stubGlobal('browser', {
+      runtime: {
+        sendMessage: vi.fn(async () => ({ ok: true, id: 'stream-task' })),
+        connect: vi.fn(() => {
+          const listeners: Array<(msg: unknown) => void> = [];
+          emitToReader = (event: unknown) => listeners.forEach((fn) => fn(event));
+          return {
+            name: 'sparktrans-task-stream',
+            onMessage: { addListener: (fn: (msg: unknown) => void) => listeners.push(fn) },
+            onDisconnect: { addListener: vi.fn() },
+            disconnect: vi.fn(),
+            postMessage: vi.fn((msg: { type?: string; id?: string }) => {
+              if (msg.type !== 'subscribe-task') return;
+              queueMicrotask(() => {
+                emitToReader?.({
+                  type: 'TASK_DELTA',
+                  taskId: msg.id,
+                  status: 'running',
+                  total: 1,
+                  completed: 0,
+                  percent: 45,
+                  tokensPerSec: 132,
+                  streaming: { __title__: '<spark-title>深入浅出 AI Agent</spark-title>\n\n正在翻译正文', '0': '' },
+                });
+              });
+            }),
+          };
+        }),
+      },
+    });
+
+    await openReader(document, 'From Shallow to Deep - Freedium', 'Original body');
+    const shadow = document.documentElement.lastElementChild!.shadowRoot!;
+    await vi.waitFor(() => expect(shadow.querySelector('article')?.textContent).toBe('正在翻译正文'));
+    expect(shadow.querySelector('.doc-title')?.textContent).toBe('深入浅出 AI Agent');
+    expect(shadow.querySelector('.status-pill')?.textContent).toBe('翻译中… 45% · 132 tok/s');
+
+    const overlay = shadow.querySelector('.overlay') as HTMLElement;
+    const darkThemeGroup = shadow.querySelector('[data-dark-theme-group="true"]') as HTMLElement;
+    expect(darkThemeGroup.hidden).toBe(true);
+    (shadow.querySelector('button[data-light-theme-option="mist"]') as HTMLButtonElement).click();
+    expect(overlay.dataset.lightTheme).toBe('mist');
+    (shadow.querySelector('button[data-theme-option="dark"]') as HTMLButtonElement).click();
+    expect(darkThemeGroup.hidden).toBe(false);
+    (shadow.querySelector('button[data-dark-theme-option="midnight"]') as HTMLButtonElement).click();
+    expect(overlay.dataset.darkTheme).toBe('midnight');
+
+    emitToReader?.({
+      type: 'TASK_SNAPSHOT',
+      taskId: 'stream-task',
+      snapshot: {
+        status: 'completed',
+        total: 1,
+        completed: 1,
+        percent: 100,
+        results: { __title__: '<spark-title>深入浅出 AI Agent</spark-title>\n\n翻译完成的正文', '0': '' },
+        failed: [],
+      },
+    });
+    await vi.waitFor(() => expect((shadow.querySelector('.status-pill') as HTMLElement).hidden).toBe(true));
+
+    (shadow.querySelector('.view-switch button[data-view="original"]') as HTMLButtonElement).click();
+    await vi.waitFor(() =>
+      expect(shadow.querySelector('.doc-title')?.textContent).toBe('From Shallow to Deep - Freedium'),
+    );
+
+    (shadow.querySelector('button[aria-label="关闭"]') as HTMLButtonElement).click();
+  });
 });
