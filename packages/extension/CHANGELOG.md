@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.0](https://github.com/bosens-China/SparkTrans/compare/extension-v1.1.0...extension-v1.2.0) (2026-12-18)
+
+
+### Features
+
+* **extension:** 优化阅读器图标与多套明暗配色并接入流式顶栏 ([a65cf4a](https://github.com/bosens-China/SparkTrans/commit/a65cf4aeded491d520dad3c6cc1ce5d3e1466218))
+* **extension:** 保护译文图片地址、翻译顶栏标题并显示流式 tok/s ([a90843c](https://github.com/bosens-China/SparkTrans/commit/a90843c4032b036980532677ccafbc217a0e06cf))
+* **extension:** 用增量分块与 DOM Diff 重构流式 Markdown 渲染 ([ced7e9d](https://github.com/bosens-China/SparkTrans/commit/ced7e9d051718699d94bfa6ff8ef848671a9462d))
+
 ## [1.1.0](https://github.com/bosens-China/SparkTrans/compare/extension-v1.0.0...extension-v1.1.0) (2026-12-18)
 
 
